@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vispas: tu sala, tus amigos, cero fricción</title>
+    <meta name="description" content="Hub social de escritorio con voz, chat, pantallas compartidas en la cabeza y un sillón en el centro. Para macOS y Windows." />
+    <meta name="theme-color" content="#1a2233" />
+    <link rel="icon" href="img/icon-32.png" sizes="32x32" type="image/png" />
+    <link rel="icon" href="img/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="img/touch-icon.png" />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="es_ES" />
+    <meta property="og:title" content="Vispas: tu sala, tus amigos, cero fricción" />
+    <meta property="og:description" content="Hub social de escritorio con voz, chat, pantallas compartidas en la cabeza y un sillón en el centro. Para macOS y Windows." />
+    <!-- Las redes exigen una dirección absoluta; mientras no haya dominio, sale del repositorio -->
+    <meta property="og:image" content="https://raw.githubusercontent.com/reyespizzani/vispas/main/web/img/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Tres amigos en un sillón rojo con un sitio libre. La cabeza de uno es una pantalla." />
+    <meta name="twitter:card" content="summary_large_image" />
+
+    <link rel="preload" href="fonts/space-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="modulepreload" href="js/scenes.js" />
+    <link rel="modulepreload" href="js/app/dom.js" />
+    <link rel="modulepreload" href="js/app/draw/atmosphere.js" />
+    <link rel="modulepreload" href="js/app/draw/body.js" />
+    <link rel="modulepreload" href="js/app/draw/bubble.js" />
+    <link rel="modulepreload" href="js/app/draw/character.js" />
+    <link rel="modulepreload" href="js/app/draw/facets.js" />
+    <link rel="modulepreload" href="js/app/draw/hair.js" />
+    <link rel="modulepreload" href="js/app/draw/outfit.js" />
+    <link rel="modulepreload" href="js/app/draw/palette.js" />
+    <link rel="modulepreload" href="js/app/draw/screen.js" />
+    <link rel="modulepreload" href="js/app/room/labels.js" />
+    <link rel="modulepreload" href="js/app/room/player.js" />
+    <script>
+      // Antes de pintar nada, para que el botón diga desde el principio lo que toca y quede
+      // reservado el hueco de la versión. Un iPad se presenta como Mac: lo delata la pantalla táctil.
+      Object.assign(document.documentElement.dataset, {
+        os: /Windows/.test(navigator.userAgent) ? "windows"
+          : /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints < 2 ? "macos" : "other",
+        release: "pending",
+      });
+    </script>
+    <script type="module" src="js/releases.js"></script>
+    <script type="module" src="js/main.js"></script>
+  </head>
+  <body>
+    <svg hidden>
+      <symbol id="logo" viewBox="0 -10 191 50">
+        <path fill="currentColor" d="M0 0H10L18 25V40H13.500zM42 9 51 5V40H42zM84 0H67L59 8V18L74 26V31H60L59 40H76L84 32V21L69 13V9H82zM102.500 9V40H93V0H110L119 8 109.500 11.200 107 9zM137 0H142V15L132.500 40H123zM191 0H174L166 8V18L181 26V31H167L166 40H183L191 32V21L176 13V9H189z" />
+        <path fill="#9E8E7A" d="M26 0H36L22.500 40H18V25zM46.500 7V40H51V5zM84 21V32L76 40H67.500L74 31V26L69 13zM119 8V19L110 27H102.500V18H107L109.500 15.800V11.200zM142 0H147L161 40H151.500L142 15zM191 21V32L183 40H174.500L181 31V26L176 13z" />
+        <path fill="#BFB09C" d="M137.800 26H146.200L148.500 32.500H135.300z" />
+        <path fill="#FF5A36" d="M46.500-10V1L41-4.500z" /><path fill="#B92B3E" d="M46.500-10 52-4.500 46.500 1z" />
+      </symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M10.4 2.6 13.6 2.6 13.6 10.4 18 10.4 12 16.8 6 10.400 10.4 10.4zM3 17.4 5.4 17.4 5.4 19.2 18.6 19.2 18.6 17.4 21 17.4 21 19.6 19 21.6 3 21.6z" /></symbol>
+    </svg>
+
+    <header class="top">
+      <a class="logo" href="./"><svg role="img" aria-label="Vispas" viewBox="0 0 191 50"><use href="#logo" /></svg></a>
+      <nav aria-label="Principal">
+        <a class="link" href="https://github.com/reyespizzani/vispas">GitHub</a>
+        <a class="small plate" href="#download">Descargar</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero" aria-labelledby="title">
+        <div class="pitch">
+          <h1 id="title">Tu sala, <span>tus amigos,</span> <span>cero fricción.</span></h1>
+          <p>Hub social de escritorio con voz, chat, pantallas compartidas en la cabeza y un sillón en el centro.</p>
+          <a class="primary plate" href="https://github.com/reyespizzani/vispas/releases/latest" data-download>
+            <svg class="icon" aria-hidden="true"><use href="#i-download" /></svg>
+            <span>Descargar<span class="for-macos"> para macOS</span><span class="for-windows"> para Windows</span></span>
+          </a>
+          <p class="meta">
+            <span class="release"><span data-version>Versión 0.0.0</span><span data-own-size><span class="for-macos"> · 0,0 MB</span><span class="for-windows"> · 0,0 MB</span></span></span>
+            <a class="link" href="https://github.com/reyespizzani/vispas/releases">Ver otras descargas</a>
+          </p>
+        </div>
+        <div class="scene lounge" data-scene="lounge">
+          <img src="img/lounge.svg" width="795" height="410" alt="Tres amigos sentados en un sillón rojo de cuatro plazas. La cabeza de uno es una pantalla. Queda un sitio libre." />
+          <img class="cast" src="img/lounge-cast.svg" width="795" height="410" alt="" />
+          <button class="prompt" type="button" id="seat" aria-keyshortcuts="E" hidden><kbd aria-hidden="true">E</kbd><span>Sentarse</span></button>
+        </div>
+      </section>
+
+      <section class="feature" aria-labelledby="chat-title">
+        <div class="art plate">
+          <div class="scene" data-scene="chat">
+            <img src="img/chat.svg" width="414" height="276" loading="lazy" alt="En la alfombra, una amiga escribe «¿Alguien despierta a Dani?». Otra habla, con un aro verde a sus pies, y Dani duerme de pie con la etiqueta AFK." />
+            <img class="cast" src="img/chat-cast.svg" width="414" height="276" loading="lazy" alt="" />
+          </div>
+        </div>
+        <div class="copy">
+          <h2 id="chat-title">Voz y chat sin salir del hub</h2>
+          <p>Hablas y tu nombre se enciende. Escribes y la burbuja sale sobre tu cabeza. Si te vas cinco minutos, tu personaje se duerme solo.</p>
+          <p>Todo suena bajito, y se puede silenciar.</p>
+        </div>
+      </section>
+
+      <section class="feature flip" aria-labelledby="live-title">
+        <div class="art plate">
+          <div class="scene" data-scene="live">
+            <img src="img/live.svg" width="144" height="96" loading="lazy" alt="Un personaje con bufanda roja y un monitor por cabeza, con la etiqueta LIVE." />
+            <img class="cast" src="img/live-cast.svg" width="144" height="96" loading="lazy" alt="" />
+          </div>
+        </div>
+        <div class="copy">
+          <h2 id="live-title">Tu cabeza es la pantalla</h2>
+          <p>Compartes pantalla y tu cabeza se convierte en un monitor. Tus amigos se acercan y miran, en modo cine o a pantalla completa. Desde Windows, también se oye.</p>
+          <p>Hasta que abres el visor, descargas 0&nbsp;bytes de vídeo.</p>
+        </div>
+      </section>
+
+      <section class="feature" aria-labelledby="creator-title">
+        <div class="art plate">
+          <div class="scene" data-scene="creator">
+            <img src="img/creator.svg" width="270" height="180" loading="lazy" alt="Cinco personajes facetados, cada uno con su peinado y su ropa. El del centro posa sobre un pedestal." />
+            <img class="cast" src="img/creator-cast.svg" width="270" height="180" loading="lazy" alt="" />
+          </div>
+        </div>
+        <div class="copy">
+          <h2 id="creator-title">Tú, pero en facetas</h2>
+          <p>Eliges peinado, piel, ropa y colores en el creador, y entras.</p>
+          <p>Vispas es ligera, de código abierto y funciona en macOS y Windows.</p>
+        </div>
+      </section>
+
+      <section class="download" id="download" aria-labelledby="download-title">
+        <h2 id="download-title">Queda un sitio en el sillón</h2>
+        <p class="meta"><span class="release" data-version>Versión 0.0.0</span></p>
+        <div class="cards">
+          <article class="card macos plate">
+            <div class="scene perch" data-scene="perch" data-who="Dani"></div>
+            <h3>macOS</h3>
+            <p>12 o posterior, Apple Silicon e Intel</p>
+            <a class="primary plate" href="https://github.com/reyespizzani/vispas/releases/latest" data-asset="dmg"><svg class="icon" aria-hidden="true"><use href="#i-download" /></svg><span>Descargar .dmg</span></a>
+            <p class="meta"><span class="release" data-size="dmg">0,0 MB</span></p>
+          </article>
+          <article class="card windows plate">
+            <div class="scene perch" data-scene="perch" data-who="Caro"></div>
+            <h3>Windows</h3>
+            <p>10 y 11, de 64 bits</p>
+            <a class="primary plate" href="https://github.com/reyespizzani/vispas/releases/latest" data-asset="exe"><svg class="icon" aria-hidden="true"><use href="#i-download" /></svg><span>Descargar .exe</span></a>
+            <p class="meta"><span class="release" data-size="exe">0,0 MB</span><a class="link" href="https://github.com/reyespizzani/vispas/releases/latest" data-asset="msi">También en .msi</a></p>
+          </article>
+        </div>
+        <details>
+          <summary>¿Tu sistema avisa al abrirla?</summary>
+          <p>Vispas aún no lleva firma comercial, así que la primera vez hay que darle permiso.</p>
+          <dl>
+            <dt>macOS 15 o posterior</dt><dd>Intenta abrirla una vez y ve a Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente.</dd>
+            <dt>macOS 12 a 14</dt><dd>Clic derecho sobre la app → Abrir.</dd>
+            <dt>Windows</dt><dd>Más información → Ejecutar de todas formas.</dd>
+          </dl>
+        </details>
+      </section>
+    </main>
+
+    <footer>
+      <span class="logo"><svg role="img" aria-label="Vispas" viewBox="0 0 191 50"><use href="#logo" /></svg></span>
+      <p>Hecho por <a class="link" href="https://github.com/reyespizzani">reyespizzani</a></p>
+      <a class="link" href="https://github.com/reyespizzani/vispas">Código en GitHub</a>
+    </footer>
+  </body>
+</html>
