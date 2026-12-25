@@ -150,7 +150,8 @@ export class Room {
     }
     const victim = hit && this.#players.get(hit.user_id);
     if (!victim) return;
-    this.#effects.impact(now, victim.x - hit.dir_x * 12, victim.y - 42, { x: hit.dir_x, y: hit.dir_y });
+    victim.push = { x: hit.dir_x, y: hit.dir_y };
+    this.#effects.impact(now, victim.x + hit.dir_x * 6, victim.y - 62, victim.push);
     victim.seat = null;
     victim.epoch = hit.epoch;
     victim.hurtAt = now;
@@ -158,6 +159,7 @@ export class Room {
     victim.slideTo(now, hit.x, hit.y, KNOCKBACK_MS, 16);
     this.#stopIfSelf(victim);
     if (victim === this.self) this.#effects.shake(now);
+    else if (attacker === this.self) this.#effects.shake(now, 0.4);
   }
 
   #stopIfSelf(player) {
@@ -235,7 +237,7 @@ export class Room {
     const view = screen && {
       label: "Ver pantalla",
       x: screen.player.x,
-      y: screen.player.y - 168,
+      y: screen.player.y - 176,
       distance: screen.distance,
       run: () => this.#openViewer(screen.player),
     };

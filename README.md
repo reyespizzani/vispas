@@ -90,7 +90,7 @@ La primera compilación de cada parte tarda más; las siguientes, unos segundos.
 Usa **auriculares**: con dos ventanas en la misma máquina, el micrófono recoge lo que suena en los altavoces.
 
 1. Entra con las dos cuentas en el mismo hub y acepta el permiso de micrófono. El micro queda activo al entrar.
-2. Habla: aparece un aro verde alrededor de la cabeza. Como las dos ventanas usan el mismo micrófono, se iluminan ambas; silencia una para distinguirlas.
+2. Habla: bajo los pies del personaje laten unos segmentos verdes (junto a la cabeza si está sentado). Como las dos ventanas usan el mismo micrófono, se iluminan ambas; silencia una para distinguirlas.
 3. El botón de micrófono te silencia. El de auriculares deja de reproducir a los demás y también te silencia.
 4. Pulsa el nombre del hub (arriba a la izquierda) para ver la lista de jugadores y ajustar el volumen de cada uno, de 0 % a 150 %.
 5. Pulsa **Compartir pantalla** y elige qué compartir en el selector del sistema. Si cancelas, no pasa nada.
@@ -128,6 +128,30 @@ Variables del servidor. Se leen del entorno y, si no están, de `server/.env`:
 | `HUB_TTL_SECS` | Segundos que dura un hub vacío | `300` |
 
 La app usa el servidor que diga la última línea de `app/src/js/config.js`. Va dentro del instalador: si la cambias, vuelve a compilar.
+
+## Arte
+
+Todo se dibuja con polígonos planos en Canvas 2D, sin imágenes ni contornos. Los módulos están en `app/src/js/draw/`:
+
+| Qué | Dónde |
+| --- | --- |
+| Colores | `palette.js` y los tokens de `app/src/styles.css`, con los mismos valores |
+| Luz, sombras y orden de las facetas | `facets.js` |
+| Personaje | `character.js`, con `body.js`, `hair.js`, `outfit.js` y la cabeza-pantalla en `screen.js` |
+| Sala, sillón y estudio del creador | `scenery.js` |
+| Grano de papel y viñeta | `atmosphere.js` |
+
+El corte de la prenda no tiene campo propio en el protocolo: va en los dos bits más bajos del azul de `outfit_color`, donde el cambio de color no se nota.
+
+El icono sale de `app/src-tauri/icons/icon.svg`. macOS usa `icon-macos.svg`, el mismo dibujo en la placa y con los márgenes de Apple. Si cambias uno, cambia el otro y regenera los formatos:
+
+```bash
+cd app && npx tauri icon src-tauri/icons/icon.svg -o /tmp/vispas-icons && cp /tmp/vispas-icons/*.png /tmp/vispas-icons/icon.ico src-tauri/icons/
+```
+
+```bash
+cd app && npx tauri icon src-tauri/icons/icon-macos.svg -o /tmp/vispas-icons && cp /tmp/vispas-icons/icon.icns src-tauri/icons/
+```
 
 ## Pruebas
 

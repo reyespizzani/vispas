@@ -1,43 +1,41 @@
-import { COLORS, FONT, roundRect } from "./palette.js";
+// Cabeza-pantalla: monitor tallado, imagen con líneas de barrido y etiqueta LIVE.
+import { hull } from "./facets.js";
+import { COLORS, FONT, alpha, mix, polygon } from "./palette.js";
+
+const GLASS = [0.72, 0.5, 0.28, 0, -0.35].map((k) =>
+  k >= 0 ? mix(COLORS.cyan, "#0E1B33", k) : mix(COLORS.cyan, COLORS.cream, -k));
 
 /**
- * Imagen de ejemplo de una pantalla compartida, dibujada en (0,0)-(w,h).
- * La usan el modo sin LiveKit y las cabezas cuyo vídeo no se está recibiendo.
+ * Patrón geométrico animado, dibujado en (0,0)-(w,h): un mosaico de triángulos que una onda
+ * recorre en diagonal. Lo muestran las pantallas cuyo vídeo no se está recibiendo.
  */
 export function drawScreenContent(ctx, w, h, time) {
-  const sweep = (time * 0.25) % 1;
-  const background = ctx.createLinearGradient(0, 0, w, h);
-  background.addColorStop(0, "#1D4E79");
-  background.addColorStop(1, "#123253");
-  ctx.fillStyle = background;
+  const rows = 4;
+  const size = h / rows;
+  const columns = Math.ceil(w / size);
+  const left = (w - columns * size) / 2;
+  ctx.fillStyle = GLASS[1];
   ctx.fillRect(0, 0, w, h);
-
-  const waves = [
-    ["#F2C14E", 0.42, 2.1],
-    ["#E9785B", 0.58, -1.6],
-    ["#8FD3E8", 0.74, 1.2],
-  ];
-  for (const [color, level, speed] of waves) {
-    ctx.beginPath();
-    for (let i = 0; i <= 72; i++) {
-      const x = (i / 72) * w;
-      const y = h * level + Math.sin(i * 0.167 + time * speed) * h * 0.11;
-      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const [x, y] = [left + column * size, row * size];
+      const flip = (row + column) % 2 === 0;
+      for (const half of [0, 1]) {
+        const wave = Math.sin(time * 1.7 - (column + row * 0.8 + half * 0.5) * 0.85);
+        const tone = Math.min(4, Math.floor(((wave + 1) / 2) * 5));
+        const corner = half ? [x + size, y + size] : [x, y];
+        const points = flip
+          ? [...corner, x + size, y, x, y + size]
+          : [half ? x : x + size, half ? y + size : y, x, y, x + size, y + size];
+        polygon(ctx, points, GLASS[tone]);
+      }
     }
-    ctx.strokeStyle = color;
-    ctx.lineWidth = h * 0.06;
-    ctx.lineCap = "round";
-    ctx.stroke();
   }
-
-  // Reflejo que cruza la pantalla.
-  const x = (sweep * 1.8 - 0.4) * w;
-  const shine = ctx.createLinearGradient(x, 0, x + w * 0.35, 0);
-  shine.addColorStop(0, "rgba(255,255,255,0)");
-  shine.addColorStop(0.5, "rgba(255,255,255,0.22)");
-  shine.addColorStop(1, "rgba(255,255,255,0)");
-  ctx.fillStyle = shine;
-  ctx.fillRect(0, 0, w, h);
+  // Un único acento que salta de casilla en casilla.
+  const beat = Math.floor(time * 0.9);
+  const [column, row] = [(beat * 5 + 2) % columns, (beat * 3 + 1) % rows];
+  const [x, y] = [left + column * size, row * size];
+  polygon(ctx, [x, y + size, x + size, y + size, x + size, y], COLORS.ember);
 }
 
 /** Dibuja el fotograma actual cubriendo (0,0)-(w,h), recortando lo que sobre. */
@@ -48,41 +46,76 @@ function drawVideoFrame(ctx, video, w, h) {
   ctx.drawImage(video, sx, sy, sw, sh, 0, 0, w, h);
 }
 
-/** Cabeza-pantalla, con el centro del monitor en (cx, cy). `video` es opcional. */
-export function drawScreenHead(ctx, cx, cy, time, video) {
-  const [w, h] = [70, 48];
-  const pulse = 0.75 + Math.sin(time * 3) * 0.25;
+// --- Monitor ----------------------------------------------------------------------------------
 
-  ctx.save();
-  ctx.translate(cx - w / 2, cy - h / 2);
+/** Silueta con dos esquinas opuestas cortadas: `[x, z]` en el sentido de las agujas. */
+const cut = (w, top, bottom, corner) => [
+  [-w + corner, top], [w, top], [w, bottom + corner], [w - corner, bottom], [-w, bottom], [-w, top - corner],
+];
+const FRAME = cut(24.5, 36, 3, 7);
+const PANEL = cut(21.8, 33.4, 5.6, 5.9);
+const FACE = 7;
 
-  roundRect(ctx, w / 2 - 6, h - 4, 12, 12, 3, "#1B2436"); // cuello
-  ctx.save();
-  ctx.shadowColor = `rgba(126, 200, 240, ${0.85 * pulse})`;
-  ctx.shadowBlur = 26;
-  roundRect(ctx, 0, 0, w, h, 10, "#0B1222");
-  ctx.restore();
+export const MONITOR = hull(
+  [
+    ...FRAME.map(([x, z]) => [x, FACE, z]),
+    ...FRAME.map(([x, z]) => [x * 0.97, FACE - 4.6, (z - 19.5) * 0.97 + 19.5]),
+    ...cut(13, 28, 10, 5).map(([x, z]) => [x, -10, z]),
+  ],
+  "case",
+);
+export const MONITOR_STEM = hull(
+  [[-3.4, -3, -5], [3.4, -3, -5], [-3.4, 3, -5], [3.4, 3, -5], [-6, -3, 5], [6, -3, 5], [-6, 4, 5], [6, 4, 5]],
+  "case",
+);
+
+/**
+ * Contenido de la pantalla y etiqueta. `place([x, y, z])` lleva un punto del monitor a la
+ * pantalla; como la proyección es ortográfica, basta una transformación afín.
+ */
+export function drawPanel(ctx, place, time, video) {
+  const [left, right, top, bottom] = [-21.8, 21.8, 33.4, 5.6];
+  const [w, h] = [right - left, top - bottom];
+  const at = (x, z) => place([x, FACE + 0.1, z]);
+  const origin = at(left, top);
+  const across = at(right, top);
+  const down = at(left, bottom);
 
   ctx.save();
   ctx.beginPath();
-  ctx.roundRect(4, 4, w - 8, h - 8, 6);
+  PANEL.forEach(([x, z], i) => (i ? ctx.lineTo(...at(x, z)) : ctx.moveTo(...at(x, z))));
+  ctx.closePath();
   ctx.clip();
-  ctx.translate(4, 4);
-  if (video?.videoWidth) drawVideoFrame(ctx, video, w - 8, h - 8);
-  else drawScreenContent(ctx, w - 8, h - 8, time);
+  ctx.transform(
+    (across[0] - origin[0]) / w, (across[1] - origin[1]) / w,
+    (down[0] - origin[0]) / h, (down[1] - origin[1]) / h,
+    origin[0], origin[1],
+  );
+  if (video?.videoWidth) drawVideoFrame(ctx, video, w, h);
+  else drawScreenContent(ctx, w, h, time);
+  // Líneas de barrido y un reflejo en diagonal.
+  ctx.fillStyle = alpha("#0B1424", 0.2);
+  for (let y = 0.6; y < h; y += 2.4) ctx.fillRect(0, y, w, 0.8);
+  polygon(ctx, [w * 0.62, 0, w * 0.8, 0, w * 0.44, h, w * 0.26, h], alpha(COLORS.cream, 0.13));
   ctx.restore();
+}
 
-  // Badge LIVE
-  roundRect(ctx, w - 30, -9, 38, 17, 8.5, COLORS.live);
-  ctx.globalAlpha = pulse;
-  ctx.beginPath();
-  ctx.arc(w - 22.5, -0.5, 2.6, 0, Math.PI * 2);
-  ctx.fillStyle = "#fff";
-  ctx.fill();
-  ctx.globalAlpha = 1;
-  ctx.font = `800 9.5px ${FONT}`;
+/** Etiqueta con la esquina cortada, siempre de frente para que se lea. */
+export function drawLiveTag(ctx, [x, y], time) {
+  const [w, h] = [27, 11];
+  const left = x - w + 6;
+  const top = y - h + 2;
+  const plate = (dx, dy) => [
+    left + dx, top + dy, left + w + dx, top + dy, left + w + dx, top + h - 3.4 + dy,
+    left + w - 3.4 + dx, top + h + dy, left + dx, top + h + dy,
+  ];
+  polygon(ctx, plate(1.8, 1.8), COLORS.shadow);
+  polygon(ctx, plate(0, 0), COLORS.cyan);
+  const lit = Math.sin(time * 4) > -0.4;
+  polygon(ctx, [left + 3.4, top + 2.8, left + 7.4, top + 5.5, left + 3.4, top + 8.2], lit ? COLORS.abyss : alpha(COLORS.abyss, 0.35));
+  ctx.fillStyle = COLORS.abyss;
+  ctx.font = `700 8px ${FONT}`;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText("LIVE", w - 17.5, 0);
-  ctx.restore();
+  ctx.fillText("LIVE", left + 9.2, top + h / 2 + 0.5);
 }

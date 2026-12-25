@@ -42,6 +42,17 @@ export function fitCanvas(canvas) {
   return { ctx, width, height };
 }
 
+/** Pinta una vez en una capa aparte; `scale` son píxeles reales por unidad. */
+export function bake(width, height, scale, paint) {
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.ceil(width * scale);
+  canvas.height = Math.ceil(height * scale);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(scale, scale);
+  paint(ctx);
+  return { canvas, width: canvas.width / scale, height: canvas.height / scale };
+}
+
 /** Repite `draw(segundos)` en cada frame mientras el canvas esté visible. */
 export function animate(canvas, draw) {
   let running = true;

@@ -1,316 +1,469 @@
-// Personaje ilustrado. Se dibuja con los pies en (0,0) y mide unas 95 unidades de alto.
-import { COLORS, ellipse, roundRect, shade } from "./palette.js";
-import { drawScreenHead } from "./screen.js";
+// Personajes. Un `Figure` es un esqueleto que coloca piezas facetadas (body, hair, outfit),
+// las ordena de atrás adelante según hacia dónde mira y arrastra las puntas del pelo y de la
+// ropa con un pequeño retardo. Lo usan por igual el creador, la sala y la portada.
+import { BONES, BOOT, FIST, HAND, HEAD, LAP, NECK, NOSE, PELVIS, SHIN, THIGH, onFace } from "./body.js";
+import { SHADOW, Stage, castBehind, chain, lean, mirror, move, pitch, project, roll, sheets, turn } from "./facets.js";
+import { HAIR } from "./hair.js";
+import { CUTS } from "./outfit.js";
+import { COLORS, alpha, isWarm, mix, polygon, ramp } from "./palette.js";
+import { MONITOR, MONITOR_STEM, drawLiveTag, drawPanel } from "./screen.js";
 
-export const HAIR_STYLES = [
-  ["short", "Corto"],
-  ["long", "Largo"],
-  ["curly", "Rizado"],
-  ["bun", "Moño"],
-];
-export const HAIR_COLORS = ["#2B2118", "#6B4226", "#B5682D", "#E3B75B", "#A8432F", "#5D719C", "#E9E2D6"];
-export const SKIN_COLORS = ["#FBD9BD", "#F0BE98", "#D99B6C", "#B87547", "#8A5230", "#5C3520"];
-export const OUTFIT_COLORS = ["#C2553D", "#7A2E3A", "#E0A53B", "#3E6296", "#6B9072", "#EADBC0", "#4A4F63"];
+// --- Catálogo ----------------------------------------------------------------------------
+
+export const HAIR_STYLES = [["short", "Corto"], ["long", "Largo"], ["curly", "Rizado"], ["bun", "Moño"]];
+export const OUTFIT_CUTS = ["Cuello en V", "Capucha", "Abrigo", "Bufanda"];
+export const HAIR_COLORS = ["#262A3A", "#4B2F2C", "#A8492B", "#D8A95A", "#D9D3C7", "#3F6A8C", "#C23B47"];
+export const SKIN_COLORS = ["#F3CDB2", "#E3AD88", "#C98A60", "#A46842", "#7C4A33", "#573428"];
+export const OUTFIT_COLORS = ["#D8473C", "#D8952F", "#5C8F78", "#44719A", "#DED2BD", "#3B4663", "#80506F"];
+
+/**
+ * El corte de la ropa viaja en los dos bits menos significativos del azul de `outfit_color`:
+ * el protocolo no cambia y la diferencia de color no se aprecia.
+ */
+export function dye(color, cut) {
+  const blue = (parseInt(color.slice(5, 7), 16) & ~3) | cut;
+  return color.slice(0, 5) + blue.toString(16).padStart(2, "0").toUpperCase();
+}
+export const cutOf = (color) => parseInt(color.slice(5, 7), 16) & 3;
 
 export const DEFAULT_APPEARANCE = {
   hair_style: "short",
   hair_color: HAIR_COLORS[1],
   skin_color: SKIN_COLORS[1],
-  outfit_color: OUTFIT_COLORS[3],
+  outfit_color: dye(OUTFIT_COLORS[0], 1),
 };
 
-const PANTS = "#4A5C86";
-const SHOES = "#F0E4D0";
-const INK = "#2A1D1A";
-const HEAD_Y = -68;
-const STANDING = {
-  facing: { x: 0, y: 1 },
-  walkPhase: 0,
-  moving: 0,
-  seated: false,
-  punch: 0, // extensión del brazo, 0..1
-  hurt: 0, // 1 recién golpeado .. 0 recuperado
-  streaming: false,
-  screen: null, // <video> que mostrar en la cabeza-pantalla
-  time: 0,
+/** Rampas de cada material a partir de los tres colores elegidos. */
+function materials({ hair_color, skin_color, outfit_color }) {
+  const warm = isWarm(outfit_color);
+  const accent = warm ? "#E2A23B" : COLORS.vermilion;
+  return {
+    skin: ramp(skin_color, "#5A2142"),
+    hair: ramp(hair_color),
+    top: ramp(outfit_color),
+    trim: ramp(mix(outfit_color, "#232A48", 0.26)),
+    shade: ramp(mix(outfit_color, "#1B2140", 0.52)),
+    paper: ramp("#EADFCD"),
+    accent: ramp(accent),
+    accentTrim: ramp(mix(accent, "#3A1B34", 0.28)),
+    legs: ramp(warm ? "#38425F" : "#493D4E"),
+    boot: ramp("#4A3438"),
+    sole: ramp("#D9CBB4"),
+    case: ramp("#2C3853"),
+  };
+}
+
+// --- Movimiento ------------------------------------------------------------------------------
+
+const approach = (rate, dt) => 1 - Math.exp(-rate * dt);
+const arc = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+const smooth = (t) => t * t * (3 - 2 * t);
+const lerp = (a, b, k) => a + (b - a) * k;
+
+/** Muelle subamortiguado: las puntas llegan tarde y se pasan un poco. */
+class Drag {
+  x = 0; y = 0; z = 0; turn = 0;
+  #speed = { x: 0, y: 0, z: 0, turn: 0 };
+
+  /** `velocity`: de la raíz, en unidades por segundo. `turned`: cuánto ha girado. */
+  advance(dt, velocity, turned) {
+    this.turn = clamp(this.turn - turned, -1.1, 1.1);
+    const pull = {
+      x: clamp(-velocity.x * 0.034, -10, 10),
+      y: clamp(-velocity.y * 0.034, -10, 10),
+      z: clamp(-velocity.z * 0.03 + Math.hypot(velocity.x, velocity.y) * 0.012, -5, 9),
+      turn: 0,
+    };
+    for (const axis of ["x", "y", "z", "turn"]) {
+      this.#speed[axis] += ((pull[axis] - this[axis]) * 165 - this.#speed[axis] * 13) * dt;
+      this[axis] += this.#speed[axis] * dt;
+    }
+  }
+}
+
+/** Golpe: carga (hacia -1), latigazo (hasta 1), un instante clavado y vuelta a 0. */
+function strike(t) {
+  if (t >= 1) return 0;
+  if (t < 0.2) return -smooth(t / 0.2);
+  if (t < 0.36) return -1 + 2 * (1 - (1 - (t - 0.2) / 0.16) ** 3);
+  if (t < 0.56) return 1;
+  return 1 - smooth((t - 0.56) / 0.44);
+}
+
+const REST = {
+  x: 0, y: 0, hop: 0, facing: { x: 0, y: 1 },
+  walkPhase: 0, moving: 0, seated: false,
+  punch: 1, hurt: 0, push: { x: 0, y: 0 },
+  streaming: false, screen: null, voice: 0, wave: 0, glance: 0, time: 0,
 };
 
-export function drawCharacter(ctx, appearance, pose) {
-  const p = { ...STANDING, ...pose };
-  const fromBehind = p.facing.y < -0.5 && !p.seated;
-  const bob = p.moving * Math.abs(Math.sin(p.walkPhase)) * 2.5 + Math.sin(p.time * 2) * 0.6;
+const STRIDE = 0.66;
+/** Piezas de las piernas: [izquierda, derecha]. */
+const LEGS = {
+  thigh: [mirror(THIGH), THIGH],
+  lap: [mirror(LAP), LAP],
+  shin: [mirror(SHIN), SHIN],
+  boot: [mirror(BOOT), BOOT],
+};
 
-  ctx.save();
-  if (p.seated) {
-    drawSeatedLegs(ctx);
-    ctx.translate(0, -2);
-  } else {
-    drawLegs(ctx, p);
+/** Sombra del pelo sobre la frente: un tono menos que la cara. */
+const FACE_SHADE = sheets(
+  [
+    ["skin", onFace(-7.6, 19), onFace(0, 19.6), onFace(0, 16.4), onFace(-7.6, 15)],
+    ["skin", onFace(0, 19.6), onFace(7.6, 19), onFace(7.6, 13.6), onFace(0, 16.4)],
+  ],
+  [0, 1, 0],
+);
+
+const INK = "#1A2033";
+
+export class Figure {
+  #stage = new Stage();
+  #order = []; // Lo que pinta `draw`, de atrás adelante.
+  #casters = []; // Piezas que dan sombra.
+  #hairDrag = new Drag();
+  #clothDrag = new Drag();
+  #last = null;
+  fist = 1; // Brazo que golpea: 1 el derecho, -1 el izquierdo.
+
+  constructor(appearance) {
+    this.wear(appearance);
   }
-  if (p.hurt > 0) ctx.rotate(Math.sin(p.hurt * 18) * 0.12 * p.hurt);
-  ctx.translate(0, -bob);
 
-  // El brazo que golpea queda detrás del cuerpo si mira hacia el fondo.
-  if (fromBehind) drawArms(ctx, appearance, p);
-  if (!p.streaming) drawHairBehind(ctx, appearance, p, fromBehind);
-  drawTorso(ctx, appearance, p, fromBehind);
-  if (p.streaming) drawScreenHead(ctx, 0, HEAD_Y - 6, p.time, p.screen);
-  else drawHead(ctx, appearance, p, fromBehind);
-  if (!fromBehind) drawArms(ctx, appearance, p);
-  ctx.restore();
-}
-
-/** Aro alrededor de la cabeza de quien habla. `level` va de 0 a 1. */
-export function drawVoiceRing(ctx, { level, seated, streaming, time }) {
-  if (level < 0.02) return;
-  const y = HEAD_Y - (seated ? 2 : 0) - (streaming ? 6 : 0);
-  const [rx, ry] = streaming ? [44, 33] : [30, 29];
-  ctx.save();
-  for (const [phase, width] of [[0, 3.5], [0.5, 2]]) {
-    // Dos ondas desfasadas que crecen y se desvanecen.
-    const t = (time * 1.3 + phase) % 1;
-    ctx.beginPath();
-    ctx.ellipse(0, y, rx + t * 9, ry + t * 9, 0, 0, Math.PI * 2);
-    ctx.globalAlpha = level * (1 - t) * 0.9;
-    ctx.strokeStyle = COLORS.voice;
-    ctx.lineWidth = width;
-    ctx.stroke();
+  wear(appearance) {
+    this.ramps = materials(appearance);
+    this.hair = HAIR[appearance.hair_style] ?? HAIR.short;
+    this.outfit = CUTS[cutOf(appearance.outfit_color)];
+    this.brow = ramp(appearance.hair_color)[0];
   }
-  ctx.beginPath();
-  ctx.ellipse(0, y, rx, ry, 0, 0, Math.PI * 2);
-  ctx.globalAlpha = level * 0.35;
-  ctx.fillStyle = COLORS.voice;
-  ctx.fill();
-  ctx.globalAlpha = level;
-  ctx.lineWidth = 3.5;
-  ctx.stroke();
-  ctx.restore();
-}
 
-/** Solo la cabeza, centrada en (0,0): para las miniaturas de peinado. */
-export function drawPortrait(ctx, appearance) {
-  ctx.save();
-  ctx.translate(0, -HEAD_Y);
-  drawHairBehind(ctx, appearance, STANDING, false);
-  drawHead(ctx, appearance, STANDING, false);
-  ctx.restore();
-}
-
-function drawLegs(ctx, { walkPhase, moving, facing }) {
-  for (const side of [-1, 1]) {
-    const swing = Math.sin(walkPhase + (side > 0 ? Math.PI : 0));
-    const lift = Math.max(0, swing) * 6 * moving;
-    const x = side * 7 + Math.cos(walkPhase + (side > 0 ? Math.PI : 0)) * 4 * moving * facing.x;
-    roundRect(ctx, x - 5, -24 - lift, 10, 22, 4, PANTS);
-    roundRect(ctx, x - 6.5 + facing.x * 1.5, -6 - lift, 13, 7, 3.5, SHOES);
+  /** Avanza `dt` segundos hacia `pose` (lo que falte se toma de `REST`) y coloca todo. */
+  animate(dt, pose) {
+    const p = { ...REST, ...pose };
+    this.pose = p;
+    this.#orient(dt, p);
+    this.#place(p);
   }
-}
 
-function drawSeatedLegs(ctx) {
-  for (const side of [-1, 1]) {
-    const x = side * 8;
-    roundRect(ctx, x - 6, 2, 12, 26, 5, shade(PANTS, -0.18));
-    roundRect(ctx, x - 7, -20, 14, 28, 7, PANTS);
-    roundRect(ctx, x - 7, 24, 14, 8, 4, SHOES);
+  #orient(dt, p) {
+    let look = Math.atan2(p.facing.x, p.facing.y);
+    // La pantalla siempre tiene que poder verse.
+    if (p.streaming) look = clamp(look, -0.55, 0.55);
+    const stance = p.seated ? look * 0.22 : look;
+    if (!this.#last) {
+      this.head = look;
+      this.body = stance;
+      this.sit = Number(p.seated);
+      this.#last = { x: p.x, y: p.y, z: 0 };
+    }
+    this.sit += (Number(p.seated) - this.sit) * approach(20, dt);
+    const before = { head: this.head, body: this.body };
+    // La cabeza gira primero y el cuerpo la sigue.
+    this.head += arc(this.head, look) * approach(17, dt);
+    this.body += arc(this.body, stance) * approach(12, dt);
+
+    const z = p.hop + this.#bob(p);
+    const step = Math.min(dt, 0.04);
+    if (step > 0) {
+      const velocity = {
+        x: (p.x - this.#last.x) / dt,
+        y: (p.y - this.#last.y) / dt,
+        z: (z - this.#last.z) / dt,
+      };
+      this.#hairDrag.advance(step, velocity, arc(before.head, this.head));
+      this.#clothDrag.advance(step, velocity, arc(before.body, this.body));
+    }
+    this.#last = { x: p.x, y: p.y, z };
   }
-}
 
-function drawTorso(ctx, { outfit_color: color, skin_color: skin }, { facing }, fromBehind) {
-  roundRect(ctx, -5, -54, 10, 12, 4, shade(skin, -0.12)); // cuello
-  ctx.beginPath();
-  ctx.moveTo(-10, -49);
-  ctx.quadraticCurveTo(-16, -48, -17, -38);
-  ctx.lineTo(-17, -21);
-  ctx.quadraticCurveTo(-17, -15, -11, -15);
-  ctx.lineTo(11, -15);
-  ctx.quadraticCurveTo(17, -15, 17, -21);
-  ctx.lineTo(17, -38);
-  ctx.quadraticCurveTo(16, -48, 10, -49);
-  ctx.closePath();
-  ctx.fillStyle = color;
-  ctx.fill();
-
-  ctx.save();
-  ctx.clip();
-  roundRect(ctx, -20, -20, 40, 8, 0, shade(color, -0.18)); // elástico
-  ellipse(ctx, 15 - facing.x * 26, -32, 8, 24, shade(color, -0.1)); // lado en sombra
-  ctx.restore();
-
-  if (!fromBehind) {
-    ctx.beginPath();
-    ctx.arc(facing.x * 3, -50, 7.5, 0.15 * Math.PI, 0.85 * Math.PI);
-    ctx.strokeStyle = shade(color, 0.3);
-    ctx.lineWidth = 2.5;
-    ctx.lineCap = "round";
-    ctx.stroke();
+  /** Vaivén vertical de la marcha: más alto cuando las piernas se cruzan. */
+  #bob({ walkPhase, moving, time }) {
+    return moving * 2.4 * Math.cos(walkPhase * 2) + (1 - moving) * 0.5 * Math.sin(time * 1.9);
   }
-}
 
-function drawArms(ctx, { outfit_color: color, skin_color: skin }, p) {
-  const punchSide = p.facing.x >= 0 ? 1 : -1;
-  for (const side of [-punchSide, punchSide]) {
-    const shoulder = { x: side * 14, y: -42 };
-    const swing = Math.sin(p.walkPhase + (side > 0 ? 0 : Math.PI)) * 5 * p.moving;
-    const rest = p.seated
-      ? { x: side * 13, y: -17 }
-      : { x: side * 19 + swing * p.facing.x, y: -23 + swing * 0.5 };
-    const k = side === punchSide ? p.punch : 0;
-    const reach = { x: p.facing.x * 38, y: -36 + p.facing.y * 24 };
-    const hand = { x: rest.x + (reach.x - rest.x) * k, y: rest.y + (reach.y - rest.y) * k };
+  #place(p) {
+    const stage = this.#stage;
+    stage.clear();
+    const { ramps, outfit, hair, sit } = this;
+    const seated = sit > 0.5;
+    const hit = strike(p.punch);
+    // Golpea con el brazo que da a la cámara, y no cambia de brazo a medio golpe.
+    if (hit === 0) this.fist = Math.sin(this.body) > 0.3 ? -1 : 1;
+    const { fist } = this;
+    const heading = { x: Math.sin(this.body), y: Math.cos(this.body) };
+    const away = heading.y < -0.05;
+    const add = (piece, matrix, origin, options) => stage.add(piece, matrix, origin, ramps, options);
 
-    ctx.beginPath();
-    ctx.moveTo(shoulder.x, shoulder.y);
-    ctx.quadraticCurveTo(
-      (shoulder.x + hand.x) / 2 + side * 4 * (1 - k),
-      (shoulder.y + hand.y) / 2,
-      hand.x,
-      hand.y,
+    // --- Pelvis y piernas
+    const reach = Math.max(0, hit) * 7 - Math.max(0, -hit) * 3;
+    const fall = lean(p.push.x * p.hurt * 0.55, p.push.y * p.hurt * 0.55);
+    const swing = Math.sin(p.walkPhase) * STRIDE * p.moving;
+    const rest = (1 - sit) * (1 - p.moving) * (1 - Math.min(1, Math.abs(hit) + p.hurt));
+    const legs = [-1, 1].map((side) => {
+      const phase = p.walkPhase + (side > 0 ? Math.PI : 0);
+      const lift = Math.max(0, Math.cos(phase));
+      // En reposo el peso va sobre una pierna y la otra queda suelta.
+      const loose = side < 0 ? rest : 0;
+      const swing = Math.sin(phase) * STRIDE * p.moving - side * fist * Math.abs(hit) * 0.42 + p.hurt * (0.5 + side * 0.25) + loose * 0.2;
+      const bend = 0.03 + (0.12 + lift * 1.2) * p.moving + Math.abs(hit) * (side === fist ? 0.35 : 0.1) + p.hurt * 0.75 + loose * 0.22;
+      // Sentado: muslos al frente, rodillas separadas y espinillas a plomo.
+      return {
+        side,
+        swing: lerp(swing, 1.2, sit),
+        bend: lerp(bend, 1.16 + side * 0.13, sit),
+        spread: (0.06 + p.hurt * 0.12 + loose * 0.07) * (1 - sit),
+        open: 0.3 * sit,
+        stretch: 1 + 0.27 * sit,
+      };
+    });
+    // La cadera baja lo justo para que el pie más bajo toque el suelo.
+    const tall = Math.max(...legs.map((leg) =>
+      Math.cos(leg.swing) * BONES.thigh + Math.cos(leg.swing - leg.bend) * BONES.shin));
+    const ground = lerp(tall * 0.75 + (BONES.thigh + BONES.shin) * 0.25 + BONES.ankle, 12.5, sit);
+    const pelvis = [heading.x * reach, heading.y * reach * 1.6, ground + p.hop + this.#bob(p) * 0.4];
+    const hips = chain(fall, turn(this.body - swing * 0.2));
+
+    const limbs = legs.map(({ side, swing: forward, bend, spread, open, stretch }) => {
+      const mirrored = side < 0 ? 0 : 1;
+      const joint = move(hips, pelvis, [side * BONES.hip, 0, -1.5]);
+      const thigh = chain(hips, turn(side * open), roll(side * spread), pitch(forward));
+      const knee = move(thigh, joint, [0, 0, -BONES.thigh * stretch]);
+      const shin = chain(thigh, pitch(-bend));
+      const ankle = move(shin, knee, [0, 0, -BONES.shin]);
+      const foot = chain(hips, turn(side * 0.22), pitch(((forward - bend) * 0.55 + Math.max(0, forward) * 0.3) * (1 - sit)));
+      const depth = (knee[1] + ankle[1]) / 2;
+      const bias = Math.abs(heading.x) > 0.5 && side * heading.x > 0 ? -1 : 0;
+      const pull = chain(thigh, [1, 0, 0, 0, 1, 0, 0, 0, stretch]);
+      const boot = add(LEGS.boot[mirrored], foot, ankle, { bias });
+      const calf = add(LEGS.shin[mirrored], shin, knee, { bias });
+      return {
+        depth,
+        // Sentado, la rodilla queda delante de la espinilla; de pie, encima.
+        items: [calf, boot, add((seated ? LEGS.lap : LEGS.thigh)[mirrored], pull, joint, { bias: seated ? 1 : bias })],
+      };
+    }).sort((a, b) => a.depth - b.depth);
+    const base = add(PELVIS, hips, pelvis, { bias: -1 });
+
+    // --- Tronco
+    const twist = swing * 0.32 - fist * hit * 0.58;
+    const tilt = lean(
+      heading.x * (p.moving * 0.17 + Math.max(0, hit) * 0.2 - Math.max(0, -hit) * 0.08),
+      heading.y * (p.moving * 0.17 + Math.max(0, hit) * 0.2 - Math.max(0, -hit) * 0.08),
     );
-    ctx.strokeStyle = shade(color, -0.08);
-    ctx.lineWidth = 9;
-    ctx.lineCap = "round";
-    ctx.stroke();
-    ellipse(ctx, hand.x, hand.y, 5 + k * 3, 5 + k * 3, skin);
-  }
-}
+    const chest = chain(fall, tilt, turn(this.body + twist), roll(rest * 0.035));
+    const cloth = { drag: this.#clothDrag };
+    const trunk = add(outfit.trunk, chest, pelvis);
+    // Al sentarse, cada faldón cae sobre su muslo y el trasero queda debajo.
+    const [flapLeft, flapRight, tail] = (outfit.skirt ?? []).map((piece, i) =>
+      add(piece, chain(hips, turn([-0.42, 0.42, 0][i] * sit), pitch(1.15 * sit)), pelvis, cloth));
+    const front = outfit.front && add(outfit.front, chest, pelvis, cloth);
+    const back = outfit.back && add(outfit.back, chest, pelvis, cloth);
+    const top = move(chest, pelvis, [0, -0.6, BONES.neck]);
+    const neck = add(NECK, chest, top, { bias: -1 });
+    const [collarFar, collarNear] = stage.split(add(outfit.collar, chest, pelvis, cloth), top[1]);
 
-function drawHead(ctx, { skin_color: skin, hair_color: hair, hair_style: style }, p, fromBehind) {
-  const turn = p.facing.x;
-  ctx.save();
-  ctx.translate(turn * 1.5, HEAD_Y);
+    // --- Brazos
+    const breath = Math.sin(p.time * 1.9) * 0.02;
+    const arms = [-1, 1].map((side) => {
+      const phase = p.walkPhase + (side > 0 ? 0 : Math.PI);
+      let forward = Math.sin(phase) * STRIDE * p.moving + 0.04 - p.moving * 0.1;
+      let spread = 0.2 + breath + p.moving * 0.05;
+      // De espaldas, el codo se cierra menos: el antebrazo no se esconde tras la manga.
+      let bend = 0.24 + p.moving * (0.5 + Math.max(0, Math.sin(phase)) * 0.45) * (1 + Math.min(0, heading.y) * 0.7);
+      let inward = p.moving * Math.min(0, heading.y) * 0.3;
+      forward = lerp(forward, 0.36, sit);
+      spread = lerp(spread, 0.3 + breath, sit);
+      bend = lerp(bend, 0.66, sit);
+      inward = lerp(inward, 0.5, sit);
+      if (p.hurt) {
+        forward = lerp(forward, 0.9 + side * 0.3, p.hurt);
+        spread = lerp(spread, 1.05, p.hurt);
+        bend = lerp(bend, 0.7, p.hurt);
+      }
+      if (hit) {
+        const k = Math.min(1, Math.abs(hit) * 1.4);
+        // De cara, el puño baja hacia la cámara; de espaldas, sube: así se ve en ambos casos.
+        const aim = 1.5 - heading.y * 0.42;
+        if (side === fist) {
+          const t = (hit + 1) / 2;
+          forward = lerp(forward, lerp(-0.75, aim, t), k);
+          bend = lerp(bend, lerp(2.1, 0, t), k);
+          spread = lerp(spread, lerp(0.5, 0.02, t), k);
+        } else {
+          forward = lerp(forward, 0.55, k);
+          bend = lerp(bend, 1.75, k);
+          inward = lerp(inward, 0.3, k);
+        }
+      }
+      if (p.wave && side > 0) {
+        forward = lerp(forward, 0.2, p.wave);
+        spread = lerp(spread, 2.35, p.wave);
+        bend = lerp(bend, 0.1, p.wave);
+        inward = lerp(inward, -0.4 - Math.sin(p.time * 9) * 0.45, p.wave);
+      }
+      const joint = move(chest, pelvis, [side * BONES.shoulder.x, 0, BONES.shoulder.z]);
+      const upper = chain(chest, roll(side * spread), pitch(forward));
+      const elbow = move(upper, joint, [0, 0, -BONES.arm]);
+      const lower = chain(upper, roll(-side * inward), pitch(bend));
+      const wrist = move(lower, elbow, [0, 0, -BONES.forearm]);
+      const bias = Math.abs(heading.x) > 0.5 && side * heading.x > 0 ? -1 : 0;
+      const mirrored = side < 0 ? 0 : 1;
+      const clenched = hit !== 0 || p.hurt > 0.3;
+      // El puño que viene hacia la cámara crece un poco, como en una viñeta.
+      const scale = side === fist && hit > 0 ? 1 + hit * (0.35 + Math.max(0, heading.y) * 0.3) : 1;
+      if (side === fist) this.knuckles = project(move(lower, wrist, [0, 0, -5]));
+      return {
+        depth: (elbow[1] + wrist[1]) / 2 - pelvis[1],
+        raised: side === fist && hit > 0.2 && heading.y > 0.3,
+        // Con el brazo en alto, el antebrazo pasa por delante de la manga.
+        items: ((sleeve, hand, forearm) => (wrist[2] > elbow[2] ? [sleeve, hand, forearm] : [hand, forearm, sleeve]))(
+          add(outfit.sleeves[mirrored], upper, joint, { bias }),
+          add(clenched ? FIST : HAND, lower, wrist, { bias, scale }),
+          add(outfit.forearm, lower, elbow, { bias }),
+        ),
+      };
+    });
 
-  for (const side of [-1, 1]) ellipse(ctx, side * 20.5 - turn * 2, 3, 4.5, 5.5, shade(skin, -0.1));
-  ellipse(ctx, 0, 0, 22, 21, skin);
-
-  if (fromBehind) {
-    drawHairBackOfHead(ctx, style, hair);
-  } else {
-    drawFace(ctx, skin, hair, turn * 8, p.facing.y * 1.5, p);
-    drawFringe(ctx, style, hair, turn * 6);
-  }
-  ctx.restore();
-}
-
-function drawFace(ctx, skin, hair, ox, oy, { hurt, time }) {
-  const blinking = time % 4.2 > 4.08;
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  for (const side of [-1, 1]) {
-    // El ojo lejano se estrecha al girar la cabeza.
-    const squash = 1 - Math.max(0, (side * ox) / 8) * 0.3;
-    const x = ox + side * 7.5 * squash;
-    ellipse(ctx, x + side * 2.5, 8 + oy, 3.8 * squash, 2.4, "rgba(214, 84, 70, 0.28)");
-
-    ctx.beginPath();
-    if (hurt > 0.05) {
-      ctx.moveTo(x + side * 3, -1.5 + oy);
-      ctx.lineTo(x - side * 2.5, 1.5 + oy);
-      ctx.lineTo(x + side * 3, 4.5 + oy);
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    } else if (blinking) {
-      ctx.moveTo(x - 2.6, 2 + oy);
-      ctx.lineTo(x + 2.6, 2 + oy);
-      ctx.strokeStyle = INK;
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
+    // --- Cabeza
+    const nod = p.hurt * 0.35;
+    // De perfil, la cara se abre un poco hacia la cámara para que se lea la expresión.
+    const gaze = this.head - Math.sin(this.head) * 0.26 + p.glance;
+    const skull = chain(fall, lean(p.push.x * nod, p.push.y * nod), turn(gaze), roll(p.wave * 0.09 - rest * 0.05));
+    const pivot = move(chest, pelvis, [0, 0.8, BONES.neck]);
+    this.place = (point) => project(move(skull, pivot, point));
+    const [headX, headY] = this.place([0, 0, p.streaming ? 19 : 12]);
+    /** Dónde está la cabeza en pantalla, respecto a los pies: para colocar etiquetas. */
+    this.headBox = p.streaming
+      ? { x: headX, y: headY, half: 28, top: this.place([0, 0, 36])[1] - 10 }
+      : { x: headX, y: headY, half: 14, top: this.place([0, 0, hair.tall ?? 29])[1] };
+    const headPieces = [];
+    const mane = []; // Mechones detrás de los hombros…
+    const tresses = []; // …y por delante de la cabeza o, de espaldas, sobre la ropa.
+    if (p.streaming) {
+      headPieces.push(add(MONITOR_STEM, skull, pivot), add(MONITOR, skull, pivot), this.#panel);
     } else {
-      ellipse(ctx, x, 1.5 + oy, 2.7 * squash, 3.7, INK);
-      ellipse(ctx, x + 0.9, 0.1 + oy, 0.9, 1.1, "#fff");
+      const locks = hair.locks
+        .map((piece) => add(piece, skull, pivot, { drag: this.#hairDrag }))
+        .map((item) => ({ item, depth: stage.depth(item) - pivot[1] }))
+        .sort((a, b) => a.depth - b.depth);
+      const between = (low, high) => locks.filter(({ depth }) => depth >= low && depth < high).map(({ item }) => item);
+      mane.push(...between(-Infinity, -5.5));
+      headPieces.push(
+        ...between(-5.5, -1.5),
+        add(HEAD, skull, pivot),
+        add(FACE_SHADE, skull, pivot, { bias: -1 }),
+        add(NOSE, skull, pivot),
+        this.#face,
+        add(hair.shell, skull, pivot, { drag: this.#hairDrag }),
+        ...between(-1.5, 5),
+      );
+      tresses.push(...between(5, Infinity));
     }
-    ctx.beginPath();
-    ctx.moveTo(x - 3 * squash, -5.6 + oy + (side < 0 ? 0.6 : 0));
-    ctx.lineTo(x + 3 * squash, -5.6 + oy + (side > 0 ? 0.6 : 0));
-    ctx.strokeStyle = shade(hair, -0.25);
-    ctx.lineWidth = 1.7;
-    ctx.stroke();
+
+    // --- Orden: lo que queda detrás del tronco, el tronco y lo que queda delante
+    const pick = (test) => arms.filter(test).flatMap((arm) => arm.items);
+    const lower = limbs.flatMap((leg) => leg.items);
+    this.#order = [
+      ...mane,
+      !away && back,
+      ...pick((arm) => arm.depth < -2),
+      ...(seated ? [base, trunk, ...lower, flapLeft, flapRight] : [base, !away && tail, ...lower, flapLeft, flapRight, away && tail, trunk]),
+      collarFar,
+      neck,
+      collarNear,
+      !away && front,
+      ...pick((arm) => arm.depth >= -2 && !arm.raised),
+      ...headPieces,
+      away && back,
+      ...tresses,
+      hit > -0.6 && p.punch > 0.2 && p.punch < 0.5 && this.#smear,
+      ...pick((arm) => arm.depth >= -2 && arm.raised),
+    ].filter(Boolean);
+    this.#casters = this.#order.filter((item) => typeof item !== "function");
   }
 
-  if (hurt > 0.05) {
-    ellipse(ctx, ox, 11 + oy, 2.6, 3.2, shade(skin, -0.6));
-  } else {
-    ctx.beginPath();
-    ctx.arc(ox, 7.5 + oy, 3.8, 0.15 * Math.PI, 0.85 * Math.PI);
-    ctx.strokeStyle = shade(skin, -0.6);
-    ctx.lineWidth = 1.7;
-    ctx.stroke();
-  }
-}
+  // --- Expresión --------------------------------------------------------------------------------
 
-/** Mechones que quedan detrás de la cabeza y el cuerpo. */
-function drawHairBehind(ctx, { hair_style: style, hair_color: color }, { facing }, fromBehind) {
-  const dark = shade(color, -0.2);
-  ctx.save();
-  ctx.translate(facing.x * -1.5, HEAD_Y);
-  if (style === "long" && !fromBehind) roundRect(ctx, -25, -16, 50, 46, [22, 22, 13, 13], dark);
-  if (style === "bun") {
-    ellipse(ctx, 0, -25, 10.5, 9.5, color);
-    ellipse(ctx, 0, -18.5, 7, 3, dark);
-  }
-  if (style === "curly") {
-    for (const [x, y] of [[-21, 5], [21, 5], [-24, -5], [24, -5]]) ellipse(ctx, x, y, 8, 8, dark);
-  }
-  ctx.restore();
-}
-
-/** Pelo por delante cuando se ve la cara; `ox` acompaña el giro. */
-function drawFringe(ctx, style, color, ox) {
-  if (style === "curly") {
-    for (let i = 0; i <= 6; i++) {
-      const angle = Math.PI * (1.04 + (i / 6) * 0.92);
-      ellipse(ctx, Math.cos(angle) * 20, Math.sin(angle) * 17 - 3, 8.5, 8.5, color);
+  /** Polígono sobre la cara, en coordenadas (u, v); no se pinta si mira hacia atrás. */
+  #feature(ctx, color, corners) {
+    const flat = corners.flatMap(([u, v]) => this.place(onFace(u, v)));
+    let area = 0;
+    for (let i = 0; i < flat.length; i += 2) {
+      const j = (i + 2) % flat.length;
+      area += flat[i] * flat[j + 1] - flat[j] * flat[i + 1];
     }
-    for (const x of [-12, -4, 5, 13]) ellipse(ctx, x + ox * 0.6, -14, 6.5, 6, color);
-    for (const [x, y] of [[-8, -21], [5, -22]]) ellipse(ctx, x, y, 3.5, 2.5, shade(color, 0.14));
-    return;
+    if (Math.abs(area) > 0.15 && area > 0) polygon(ctx, flat, color);
   }
 
-  ctx.beginPath();
-  ctx.moveTo(-23, 2);
-  ctx.bezierCurveTo(-25, -31, 25, -31, 23, 2);
-  if (style === "short") {
-    // Flequillo peinado hacia un lado.
-    ctx.quadraticCurveTo(21, -6, 16 + ox * 0.5, -9);
-    ctx.quadraticCurveTo(4 + ox, -8, -5 + ox, -15);
-    ctx.quadraticCurveTo(-9 + ox, -8, -17 + ox * 0.5, -6);
-  } else {
-    // Raya en medio.
-    ctx.quadraticCurveTo(20, -9, 9 + ox, -11);
-    ctx.quadraticCurveTo(3 + ox, -12, ox, -17);
-    ctx.quadraticCurveTo(-3 + ox, -12, -9 + ox, -11);
-    ctx.quadraticCurveTo(-20, -9, -23, 2);
-  }
-  ctx.closePath();
-  ctx.fillStyle = color;
-  ctx.fill();
+  #face = (ctx) => {
+    const { punch, hurt, seated, voice, wave, time } = this.pose;
+    const angry = punch < 1;
+    const blink = (time * 0.27) % 1 > 0.965 ? 0.12 : 1;
+    const open = angry ? 0.62 : Math.min(blink, seated ? 0.6 : 1);
+    const frown = angry ? 1.7 : hurt > 0.2 ? -1.2 : 0;
 
-  if (style === "long") {
     for (const side of [-1, 1]) {
-      roundRect(ctx, side * 21 - 4.5, -8, 9, 32, 4.5, color);
+      // Recorridos en el mismo sentido a los dos lados, para saber si miran a cámara.
+      const at = (points) => (side > 0 ? points : [...points].reverse()).map(([u, v]) => [u * side, v]);
+      if (hurt > 0.2) {
+        this.#feature(ctx, INK, at([[1.8, 14.4], [6.6, 12.6], [1.8, 10.6], [1.8, 11.9], [4.2, 12.6], [1.8, 13.1]]));
+      } else {
+        const lid = (v) => 11.7 + (v - 11.7) * open;
+        this.#feature(ctx, INK, at([[2.2, lid(13.3)], [2.9, lid(14.3)], [6.7, lid(14.7)], [5.8, 11.5], [3.4, 11.5]]));
+        // El brillo cae del lado de la luz en los dos ojos.
+        const glint = side > 0 ? [[2.9, 14.1], [4.5, 14.2], [3.3, 12.9]] : [[4.4, 14.2], [6, 14.4], [5.6, 12.9]];
+        if (open > 0.5) this.#feature(ctx, COLORS.cream, at(glint.map(([u, v]) => [u, lid(v)])));
+      }
+      this.#feature(ctx, this.brow, at([[1.8, 16.4 - frown], [2.1, 17.7 - frown], [7.2, 17.2 + frown * 0.5], [6.9, 16.3 + frown * 0.4]]));
     }
-  }
-  ctx.beginPath();
-  ctx.ellipse(0, -2, 17, 18, 0, 1.2 * Math.PI, 1.42 * Math.PI);
-  ctx.strokeStyle = shade(color, 0.2);
-  ctx.lineWidth = 3;
-  ctx.lineCap = "round";
-  ctx.stroke();
-}
 
-function drawHairBackOfHead(ctx, style, color) {
-  if (style === "curly") {
-    for (let i = 0; i < 12; i++) {
-      const angle = (i / 12) * Math.PI * 2;
-      ellipse(ctx, Math.cos(angle) * 17, Math.sin(angle) * 14 - 3, 9, 9, color);
+    const talk = voice * (0.5 + 0.5 * Math.sin(time * 17) * Math.sin(time * 5.3));
+    if (hurt > 0.2) this.#feature(ctx, INK, [[-2.4, 5.6], [0, 6.4], [2.6, 5.2], [1.4, 2.4], [-1.6, 2.8]]);
+    else if (angry) this.#feature(ctx, INK, [[-3, 4.6], [0, 5.4], [3, 4.6], [2.4, 3.4], [0, 4], [-2.4, 3.4]]);
+    else if (talk > 0.12) this.#feature(ctx, INK, [[-2.6, 5], [0, 5.3], [2.8, 5], [1.4, 4 - talk * 2.4], [-1.2, 4 - talk * 2.4]]);
+    else if (wave > 0.5) this.#feature(ctx, INK, [[-3.2, 5.6], [0, 5], [3.6, 5.9], [2, 3], [-1.2, 2.8]]);
+    else this.#feature(ctx, INK, [[-2.6, 4.6], [0, 5.3], [3.2, 5.2], [2.2, 4], [0, 4.2]]);
+  };
+
+  /** Estela del puño: dos cuñas planas que se afilan hacia atrás. */
+  #smear = (ctx) => {
+    const [x, y] = this.knuckles;
+    // En pantalla, el golpe avanza hacia donde mira y baja al venir hacia la cámara.
+    const length = Math.hypot(Math.sin(this.body), Math.cos(this.body) * 0.8);
+    const [dx, dy] = [Math.sin(this.body) / length, (Math.cos(this.body) * 0.8) / length];
+    const fade = 1 - (this.pose.punch - 0.2) / 0.3;
+    const wedge = (reach, width, color) =>
+      polygon(ctx, [x + dx * 3 - dy * width, y + dy * 3 + dx * width, x + dx * 3 + dy * width, y + dy * 3 - dx * width, x - dx * reach, y - dy * reach], color);
+    wedge(46 * fade + 8, 7, alpha(COLORS.cream, 0.85));
+    wedge(28 * fade + 6, 3.4, COLORS.ember);
+  };
+
+  #panel = (ctx) => {
+    const { time, screen } = this.pose;
+    drawPanel(ctx, this.place, time, screen);
+    drawLiveTag(ctx, this.place([24.5, 7, 36]), time);
+  };
+
+  // --- Pintado -------------------------------------------------------------------------------------
+
+  /** Añade al trazo la sombra sobre el suelo, con los pies en (x, y). */
+  traceShadow(ctx, at) {
+    this.#stage.traceShadow(ctx, this.#casters, at);
+  }
+
+  /** Sombra sobre lo que tiene detrás: el respaldo, cuando está sentado. */
+  drawBackShadow(ctx) {
+    ctx.beginPath();
+    this.#stage.traceShadow(ctx, this.#casters, { x: 0, y: 0 }, castBehind(11));
+    ctx.fillStyle = SHADOW.fill;
+    ctx.fill();
+  }
+
+  draw(ctx) {
+    for (const item of this.#order) {
+      if (typeof item === "function") item(ctx);
+      else this.#stage.paint(ctx, item);
     }
   }
-  if (style === "long") roundRect(ctx, -24, -8, 48, 42, [20, 20, 13, 13], color);
-  ellipse(ctx, 0, -3, 23, style === "long" ? 21 : 20, color);
-  ctx.beginPath();
-  ctx.ellipse(0, -3, 16, 14, 0, 1.15 * Math.PI, 1.45 * Math.PI);
-  ctx.strokeStyle = shade(color, 0.2);
-  ctx.lineWidth = 3;
-  ctx.lineCap = "round";
-  ctx.stroke();
 }

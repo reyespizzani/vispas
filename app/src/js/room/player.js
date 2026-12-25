@@ -1,10 +1,11 @@
 // Un jugador en pantalla: posición interpolada, animaciones y estado visible.
+import { Figure } from "../draw/character.js";
 
 /** Los demás se dibujan con este retraso, para tener siempre dos muestras que interpolar. */
 const INTERPOLATION_MS = 110;
 const SAMPLE_GAP_MS = 60;
-const PUNCH_ANIMATION_MS = 260;
-const HURT_MS = 450;
+const PUNCH_ANIMATION_MS = 340;
+const HURT_MS = 520;
 
 const easeOut = (t) => 1 - (1 - t) ** 3;
 const approach = (rate, dt) => 1 - Math.exp(-rate * dt);
@@ -17,7 +18,7 @@ export class Player {
     this.x = view.x;
     this.y = view.y;
     this.facing = { x: view.facing_x, y: view.facing_y };
-    this.look = { ...this.facing }; // `facing` suavizado para dibujar
+    this.figure = new Figure(view.appearance); // Suaviza el giro y arrastra pelo y ropa.
     this.seat = view.seat;
     this.isStreaming = view.is_streaming;
     this.epoch = view.epoch;
@@ -28,6 +29,7 @@ export class Player {
     this.walkPhase = 0;
     this.punchedAt = -Infinity;
     this.hurtAt = -Infinity;
+    this.push = { x: 0, y: 0 }; // hacia dónde lo lanzó el último golpe
     this.stunnedUntil = 0;
     this.isSpeaking = false;
     this.voice = 0; // `isSpeaking` suavizado, 0..1
@@ -60,10 +62,8 @@ export class Player {
       const speed = Math.hypot(this.x - before.x, this.y - before.y) / Math.max(dt, 1e-3);
       this.animateWalk(this.slide ? 0 : speed, dt);
     }
-    const k = approach(18, dt);
-    this.look.x += (this.facing.x - this.look.x) * k;
-    this.look.y += (this.facing.y - this.look.y) * k;
     this.voice += (Number(this.isSpeaking) - this.voice) * approach(10, dt);
+    this.figure.animate(dt, this.pose(now));
   }
 
   animateWalk(speed, dt) {
@@ -90,18 +90,22 @@ export class Player {
     this.y = b ? a.y + (b.y - a.y) * k : a.y;
   }
 
-  /** Estado que entiende `drawCharacter`. */
+  /** Estado que entiende `Figure`. */
   pose(now) {
-    const punch = (now - this.punchedAt) / PUNCH_ANIMATION_MS;
     return {
-      facing: this.look,
+      x: this.x,
+      y: this.y,
+      hop: this.hop,
+      facing: this.facing,
       walkPhase: this.walkPhase,
       moving: this.moving,
-      seated: this.seat !== null && !this.slide,
-      punch: punch < 1 ? Math.sin(Math.sqrt(punch) * Math.PI) : 0,
+      seated: this.seat !== null,
+      punch: Math.min(1, (now - this.punchedAt) / PUNCH_ANIMATION_MS),
       hurt: Math.max(0, 1 - (now - this.hurtAt) / HURT_MS),
+      push: this.push,
       streaming: this.isStreaming,
       screen: this.screen,
+      voice: this.voice,
       time: now / 1000,
     };
   }
