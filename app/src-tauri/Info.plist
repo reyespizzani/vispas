@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Texto que muestra macOS al pedir el micrófono. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Vispas usa el micrófono para que hables con quienes están en tu hub.</string>
+  <!-- Permite http:// y ws:// hacia direcciones locales en la app empaquetada. -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+</dict>
+</plist>

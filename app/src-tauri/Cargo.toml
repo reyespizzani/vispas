@@ -1,0 +1,11 @@
+[package]
+name = "vispas-app"
+version = "0.1.0"
+edition = "2021"
+description = "Cliente de escritorio de Vispas"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }

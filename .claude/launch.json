@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "server", "runtimeExecutable": "sh", "runtimeArgs": ["-c", "cd server && exec cargo run"], "port": 3001 },
+    { "name": "app-web", "runtimeExecutable": "python3", "runtimeArgs": ["-m", "http.server", "5173", "--bind", "127.0.0.1", "--directory", "app/src"], "port": 5173 }
+  ]
+}

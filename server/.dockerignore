@@ -1,0 +1,5 @@
+# Solo entra lo que necesita la compilación; así ningún secreto llega a la imagen.
+*
+!Cargo.toml
+!Cargo.lock
+!src

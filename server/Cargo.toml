@@ -1,0 +1,29 @@
+[package]
+name = "vispas-server"
+version = "0.1.0"
+edition = "2021"
+description = "Servidor autoritativo de Vispas"
+
+[dependencies]
+argon2 = "0.6.0"
+axum = { version = "0.8.9", features = ["ws"] }
+dashmap = "6.2.1"
+dotenvy = "0.15.7"
+fastrand = "2.5.0"
+jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "net", "sync", "time", "signal"] }
+tower-http = { version = "0.7.1", features = ["cors"] }
+uuid = { version = "1.30.0", features = ["v4", "serde"] }
+
+# Argon2 sin optimizar tarda ~1 s por hash; así el login es fluido también en `cargo run`.
+[profile.dev.package."*"]
+opt-level = 2
+
+# Binario pequeño para la imagen de Docker.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

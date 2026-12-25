@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vispas</title>
+    <link rel="stylesheet" href="styles.css" />
+    <script type="module" src="js/main.js"></script>
+  </head>
+  <body>
+    <svg hidden>
+      <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2.5" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" /><path d="m16 16 4.5 4.5" /></symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" /></symbol>
+      <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M9 9V6a3 3 0 0 1 5.8-1M15 11v.5a3 3 0 0 1-4.5 2.600M5.5 11.500a6.5 6.5 0 0 0 9.7 5.700M18.5 11.500c0 1-.2 2-.6 2.800M12 18v3M4 4l16 16" /></symbol>
+      <symbol id="i-headphones-off" viewBox="0 0 24 24"><path d="M4 16v-3c0-2 .7-3.8 1.9-5.200M9 5.600A8 8 0 0 1 20 13v2M4 4l16 16" /><rect x="3.5" y="14" width="4" height="6.5" rx="2" /><path d="M16.5 16.500V18.500a2 2 0 0 0 3 1.7" /></symbol>
+      <symbol id="i-headphones" viewBox="0 0 24 24"><path d="M4 16v-3a8 8 0 0 1 16 0v3" /><rect x="3.5" y="14" width="4" height="6.5" rx="2" /><rect x="16.5" y="14" width="4" height="6.5" rx="2" /></symbol>
+      <symbol id="i-screen" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="12" rx="2.5" /><path d="M9 20.5h6M12 16.5v4" /></symbol>
+      <symbol id="i-exit" viewBox="0 0 24 24"><path d="M10 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20H10M15 8l4 4-4 4M19 12H9.5" /></symbol>
+    </svg>
+
+    <main class="splash" data-screen="splash" hidden>
+      <h1 class="logo">Vispas</h1>
+      <p id="splash-status" role="status"></p>
+    </main>
+
+    <main class="auth" data-screen="auth" hidden>
+      <canvas id="auth-scene" role="img" aria-label="Tres personajes sentados en un sillón; la cabeza de uno es una pantalla"></canvas>
+      <section class="auth-panel">
+        <h1 class="logo">Vispas</h1>
+        <form id="auth-form">
+          <h2 id="auth-title"></h2>
+          <label class="field">Usuario
+            <input name="username" autocomplete="username" autocapitalize="off" spellcheck="false" minlength="2" maxlength="20" required />
+          </label>
+          <label class="field">Contraseña
+            <input name="password" type="password" maxlength="128" required />
+          </label>
+          <p class="form-error" role="alert"></p>
+          <button class="primary" id="auth-submit" type="submit"></button>
+          <button class="link" id="auth-switch" type="button"></button>
+        </form>
+      </section>
+    </main>
+
+    <main class="lobby" data-screen="lobby" hidden>
+      <header>
+        <h1 class="logo">Vispas</h1>
+        <p><span id="lobby-user"></span> <button class="link" id="logout" type="button">Cerrar sesión</button></p>
+      </header>
+
+      <section class="creator" aria-labelledby="creator-title">
+        <h2 id="creator-title">Tu personaje</h2>
+        <canvas id="preview" role="img" aria-label="Vista previa de tu personaje"></canvas>
+        <fieldset><legend>Peinado</legend><div id="hair-styles" class="options"></div></fieldset>
+        <fieldset><legend>Pelo</legend><div id="hair-colors" class="options"></div></fieldset>
+        <fieldset><legend>Piel</legend><div id="skin-colors" class="options"></div></fieldset>
+        <fieldset><legend>Ropa</legend><div id="outfit-colors" class="options"></div></fieldset>
+      </section>
+
+      <section class="hubs" aria-labelledby="hubs-title">
+        <h2 id="hubs-title">Hubs</h2>
+        <div class="hub-tools">
+          <label class="search">
+            <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+            <input id="hub-search" type="search" placeholder="Busca un hub, p. ej. dedog" aria-label="Buscar hubs" maxlength="24" autocomplete="off" spellcheck="false" />
+          </label>
+          <button class="primary" id="create-hub" type="button">Crear hub</button>
+        </div>
+        <div id="hub-list"></div>
+      </section>
+    </main>
+
+    <main class="room" data-screen="room" hidden>
+      <canvas id="room-canvas"></canvas>
+      <button class="hud hud-title" id="hud-people" type="button" aria-expanded="false" aria-controls="people" title="Jugadores y volumen">
+        <strong id="hud-name"></strong>
+        <span id="hud-count"></span>
+      </button>
+      <section class="hud people" id="people" aria-label="Jugadores y volumen" hidden>
+        <ul id="people-list"></ul>
+      </section>
+      <button class="hud hud-leave" id="hud-leave" type="button">
+        <svg class="icon" aria-hidden="true"><use href="#i-exit" /></svg><span>Salir</span>
+      </button>
+      <div class="hud hud-dock">
+        <button type="button" id="hud-mic" disabled><svg class="icon" aria-hidden="true"><use href="#i-mic" /></svg></button>
+        <button type="button" id="hud-deafen" disabled><svg class="icon" aria-hidden="true"><use href="#i-headphones" /></svg></button>
+        <button type="button" class="share" id="hud-share" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-screen" /></svg><span></span></button>
+      </div>
+      <div class="viewer" id="viewer" role="dialog" aria-labelledby="viewer-title" hidden>
+        <div class="viewer-window">
+          <header>
+            <span class="badge">LIVE</span>
+            <h2 id="viewer-title"></h2>
+            <button class="link" id="viewer-close" type="button">Cerrar (Esc)</button>
+          </header>
+          <div id="viewer-stage"></div>
+          <p id="viewer-note">Imagen de prueba: este servidor no tiene pantalla compartida real.</p>
+        </div>
+      </div>
+    </main>
+
+    <dialog id="create-dialog" aria-labelledby="create-title">
+      <form>
+        <h2 id="create-title">Crear hub</h2>
+        <label class="field">Nombre
+          <input name="name" minlength="2" maxlength="24" autocomplete="off" spellcheck="false" required />
+        </label>
+        <label class="field">Contraseña (opcional)
+          <input name="password" type="password" maxlength="128" autocomplete="off" />
+        </label>
+        <label class="switch">
+          <input name="is_public" type="checkbox" checked />
+          <span>Público<small>Aparece en la búsqueda. Si es privado, se entra escribiendo su nombre exacto.</small></span>
+        </label>
+        <p class="form-error" role="alert"></p>
+        <div class="actions">
+          <button class="link" type="button" data-cancel>Cancelar</button>
+          <button class="primary" type="submit">Crear y entrar</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="password-dialog" aria-labelledby="password-title">
+      <form>
+        <h2 id="password-title">Entrar a <span id="password-hub"></span></h2>
+        <label class="field">Contraseña del hub
+          <input name="password" type="password" maxlength="128" autocomplete="off" required />
+        </label>
+        <p class="form-error" role="alert"></p>
+        <div class="actions">
+          <button class="link" type="button" data-cancel>Cancelar</button>
+          <button class="primary" type="submit">Entrar</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="toast" role="status"></div>
+  </body>
+</html>

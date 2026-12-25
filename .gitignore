@@ -1,0 +1,15 @@
+target/
+node_modules/
+app/src-tauri/gen/
+.DS_Store
+.env
+.env.*
+!.env.example
+data/
+# Bases de datos SQLite, estén donde estén, con sus archivos auxiliares
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
