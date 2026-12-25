@@ -52,6 +52,9 @@ pub enum ClientMessage {
     Stand,
     Punch,
     StreamState { is_streaming: bool },
+    ChatMessage { text: String },
+    /// Lo decide el cliente, que es quien ve si hay actividad.
+    AfkState { is_afk: bool },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -65,6 +68,7 @@ pub struct PlayerView {
     pub facing_y: f32,
     pub seat: Option<usize>,
     pub is_streaming: bool,
+    pub is_afk: bool,
     pub epoch: u32,
 }
 
@@ -98,6 +102,9 @@ pub enum ServerMessage {
     Stand { user_id: Uuid, x: f32, y: f32, epoch: u32 },
     Punch { user_id: Uuid, facing_x: f32, facing_y: f32, hit: Option<PunchHit> },
     StreamState { user_id: Uuid, is_streaming: bool },
+    /// También para quien lo escribió: así todos ven los mensajes en el mismo orden.
+    ChatMessage { user_id: Uuid, text: String },
+    AfkState { user_id: Uuid, is_afk: bool },
     /// Solo para quien se movió: el servidor no aceptó su posición.
     Correct { x: f32, y: f32, epoch: u32 },
     Error { code: ErrorCode, message: &'static str },

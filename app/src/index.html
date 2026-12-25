@@ -25,6 +25,15 @@
       <symbol id="i-go" viewBox="0 0 24 24"><path d="M8 4 12.4 4 18.6 12 12.4 20 8 20 14.2 12z" /></symbol>
       <symbol id="i-search" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M7 2.6 13.4 2.6 17.8 7 17.8 13.4 13.4 17.8 7 17.8 2.6 13.4 2.6 7zM12.4 5.2 15.2 8 15.2 12.4 12.4 15.2 8 15.2 5.2 12.4 5.2 8 8 5.2zM16.6 14.8 21.8 20 20 21.8 14.8 16.6z" /></symbol>
       <symbol id="i-screen" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5 3.4 22 3.4 22 14.4 19 17.4 2 17.4 2 6.4zM19.6 5.8 19.6 13.4 18 15 4.4 15 4.4 7.4 6 5.8zM9 18.6 15 18.6 17.4 21.4 6.6 21.4z" /></symbol>
+      <symbol id="i-chat" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M5.4 2.8 21.6 2.8 21.6 13.4 18.6 16.4 12.6 16.4 7.4 21.2 7.4 16.4 2.4 16.4 2.4 5.8zM6.2 6.6 6.2 8.8 17.8 8.8 17.8 6.6zM6.2 10.6 6.2 12.8 13.6 12.8 13.6 10.6z" /></symbol>
+      <symbol id="i-sound" viewBox="0 0 24 24"><path d="M2.6 8.6 6.8 8.6 12 3.8 12 20.2 6.8 15.4 2.6 15.4zM14.2 8.4 16 7 18.6 10.4 18.6 13.6 16 17 14.2 15.6 16.3 12.8 16.3 11.2zM17.6 4.9 19.4 3.5 22.8 8.6 22.8 15.4 19.4 20.5 17.6 19.1 20.5 14.7 20.5 9.3z" /></symbol>
+      <symbol id="i-sound-off" viewBox="0 0 24 24"><path d="M2.6 8.6 6.8 8.6 12 3.8 12 20.2 6.8 15.4 2.6 15.4zM14.4 9.8 16 8.2 18.4 10.6 20.8 8.2 22.4 9.8 20 12.2 22.4 14.6 20.8 16.2 18.4 13.8 16 16.2 14.4 14.6 16.8 12.2z" /></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M4.8 6.6 6.6 4.8 12 10.2 17.4 4.8 19.2 6.6 13.8 12 19.2 17.4 17.4 19.2 12 13.8 6.6 19.2 4.8 17.4 10.2 12z" /></symbol>
+      <symbol id="i-compact" viewBox="0 0 24 24"><path d="M4.8 3.8 22 3.8 22 10.4 19.7 10.4 19.7 6.1 5.8 6.1 4.3 7.6 4.3 17.9 9.6 17.9 9.6 20.2 2 20.2 2 6.6zM11.8 12.6 22 12.6 22 18.2 20 20.2 11.8 20.2z" /></symbol>
+      <symbol id="i-expand" viewBox="0 0 24 24"><path d="M12.8 3.2 20.8 3.2 20.8 11.2 18.4 11.2 18.4 7.3 14.3 11.4 12.6 9.7 16.7 5.6 12.8 5.6zM11.2 20.8 3.2 20.8 3.2 12.8 5.6 12.8 5.6 16.7 9.7 12.6 11.4 14.3 7.3 18.4 11.2 18.4z" /></symbol>
+      <symbol id="i-cine" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4.8 5.4 22.6 5.4 22.6 15.8 19.8 18.6 1.4 18.6 1.4 8.8zM5.8 7.7 3.7 9.8 3.7 16.3 18.8 16.3 20.3 14.8 20.3 7.7z" /></symbol>
+      <symbol id="i-fullscreen" viewBox="0 0 24 24"><path d="M3 3 9.6 3 9.6 5.4 5.4 5.4 5.4 9.6 3 9.6zM14.4 3 21 3 21 9.6 18.6 9.6 18.6 5.4 14.4 5.4zM21 14.4 21 21 14.4 21 14.4 18.6 18.6 18.6 18.6 14.4zM3 14.4 5.4 14.4 5.4 18.6 9.6 18.6 9.6 21 3 21z" /></symbol>
+      <symbol id="i-fullscreen-exit" viewBox="0 0 24 24"><path d="M7.2 3 9.6 3 9.6 9.6 3 9.6 3 7.2 7.2 7.2zM14.4 3 16.8 3 16.8 7.2 21 7.2 21 9.6 14.4 9.6zM14.4 14.4 21 14.4 21 16.8 16.8 16.8 16.8 21 14.4 21zM3 14.4 9.6 14.4 9.6 21 7.2 21 7.2 16.8 3 16.8z" /></symbol>
     </svg>
 
     <main class="splash" data-screen="splash" hidden>
@@ -104,14 +113,42 @@
       <div class="hud hud-dock plate">
         <button type="button" id="hud-mic" disabled><svg class="icon" aria-hidden="true"><use href="#i-mic" /></svg></button>
         <button type="button" id="hud-deafen" disabled><svg class="icon" aria-hidden="true"><use href="#i-headphones" /></svg></button>
-        <button type="button" class="share" id="hud-share" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-screen" /></svg><span></span></button>
+        <div class="share-group">
+          <button type="button" class="share" id="hud-share" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-screen" /></svg><span></span></button>
+          <button type="button" class="share-audio" id="hud-share-audio" aria-pressed="false"><i class="check"></i><span class="wide"></span><span class="narrow">Audio</span></button>
+        </div>
+        <button type="button" id="hud-chat" aria-controls="chat" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-chat" /></svg><b id="chat-unread" aria-hidden="true" hidden></b></button>
+        <button type="button" id="hud-sfx" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-sound" /></svg></button>
       </div>
-      <div class="viewer" id="viewer" role="dialog" aria-labelledby="viewer-title" hidden>
-        <div class="viewer-window">
-          <header>
+      <section class="hud chat plate" id="chat" aria-labelledby="chat-title" hidden>
+        <header>
+          <h2 id="chat-title">Chat</h2>
+          <button class="tool" id="chat-close" type="button" title="Cerrar el chat (Esc)" aria-label="Cerrar el chat"><svg class="icon" aria-hidden="true"><use href="#i-close" /></svg></button>
+        </header>
+        <div class="chat-body">
+          <ol id="chat-log" role="log" aria-label="Mensajes" tabindex="0"></ol>
+          <p id="chat-empty">Aún no hay mensajes. Lo que escribas saldrá también sobre tu cabeza.</p>
+        </div>
+        <form id="chat-form">
+          <input id="chat-input" type="text" maxlength="240" placeholder="Escribe un mensaje" aria-label="Mensaje para el hub" autocomplete="off" />
+          <button class="primary plate" type="submit" title="Enviar (Enter)" aria-label="Enviar"><svg class="icon" aria-hidden="true"><use href="#i-go" /></svg></button>
+          <p id="chat-note" role="status"></p>
+        </form>
+      </section>
+      <div class="viewer" id="viewer" data-mode="normal" role="dialog" aria-labelledby="viewer-title" hidden>
+        <div class="viewer-window plate">
+          <header id="viewer-bar">
             <span class="badge">LIVE</span>
             <h2 id="viewer-title"></h2>
-            <button class="link" id="viewer-close" type="button">Cerrar (Esc)</button>
+            <div class="volume" id="viewer-sound">
+              <button class="tool" id="viewer-mute" type="button"><svg class="icon" aria-hidden="true"><use href="#i-sound" /></svg></button>
+              <input id="viewer-volume" type="range" min="0" max="100" step="5" aria-label="Volumen de la pantalla" />
+              <output id="viewer-level"></output>
+            </div>
+            <button class="tool" id="viewer-compact" type="button"><svg class="icon" aria-hidden="true"><use href="#i-compact" /></svg></button>
+            <button class="tool" id="viewer-cine" type="button"><svg class="icon" aria-hidden="true"><use href="#i-cine" /></svg></button>
+            <button class="tool" id="viewer-full" type="button"><svg class="icon" aria-hidden="true"><use href="#i-fullscreen" /></svg></button>
+            <button class="tool" id="viewer-close" type="button" title="Cerrar (Esc)" aria-label="Cerrar la pantalla"><svg class="icon" aria-hidden="true"><use href="#i-close" /></svg></button>
           </header>
           <div class="viewer-frame plate"><div id="viewer-stage"></div></div>
           <p id="viewer-note">Imagen de prueba: este servidor no tiene pantalla compartida real.</p>

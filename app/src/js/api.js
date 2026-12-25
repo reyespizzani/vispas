@@ -70,7 +70,10 @@ export function connectToHub({ hub, password, token, appearance }) {
     socket.onopen = () => connection.send({ type: "JOIN", appearance });
     socket.onmessage = (event) => {
       const message = JSON.parse(event.data);
-      if (message.type === "ERROR") failure = new ApiError(message.code, message.message);
+      // Ya dentro, solo este error anuncia un cierre; los demás son avisos sueltos.
+      if (message.type === "ERROR" && (!joined || message.code === "SESSION_REPLACED")) {
+        failure = new ApiError(message.code, message.message);
+      }
       if (joined) {
         connection.onmessage(message);
       } else if (message.type === "WELCOME") {

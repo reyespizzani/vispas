@@ -1,4 +1,4 @@
-//! Un hub y sus reglas: quién está, dónde, sentado, golpeado o transmitiendo.
+//! Un hub y sus reglas: quién está, dónde, sentado, golpeado, transmitiendo o ausente, y qué dice.
 //!
 //! Toda la lógica es síncrona y recibe `now`, así se prueba sin red ni esperas.
 
@@ -13,6 +13,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::{
+    chat,
     error::ErrorCode,
     protocol::{Appearance, ClientMessage, HubView, PlayerView, PunchHit, ServerMessage},
     users::User,
@@ -27,6 +28,9 @@ const MAX_SPEED: f32 = world::MOVE_SPEED * 1.15;
 const MOVE_BURST: f32 = MAX_SPEED * 0.6;
 /// Diferencia aceptable al rodear una esquina (cliente y servidor muestrean distinto).
 const CORNER_TOLERANCE: f32 = 24.0;
+/// Mensajes de chat seguidos que admite cada jugador, y cada cuánto recupera uno.
+const CHAT_BURST: f32 = 5.0;
+const CHAT_REFILL: Duration = Duration::from_millis(1500);
 
 pub type Outbox = mpsc::Receiver<Utf8Bytes>;
 
@@ -39,9 +43,12 @@ struct Player {
     facing: Vec2,
     seat: Option<usize>,
     is_streaming: bool,
+    is_afk: bool,
     epoch: u32,
     move_budget: f32,
     last_move: Instant,
+    chat_budget: f32,
+    last_chat: Instant,
     last_punch: Option<Instant>,
     stunned_until: Option<Instant>,
     tx: mpsc::Sender<Utf8Bytes>,
@@ -59,6 +66,7 @@ impl Player {
             facing_y: self.facing.y,
             seat: self.seat,
             is_streaming: self.is_streaming,
+            is_afk: self.is_afk,
             epoch: self.epoch,
         }
     }
@@ -149,9 +157,12 @@ impl Hub {
             facing: Vec2::DOWN,
             seat: None,
             is_streaming: false,
+            is_afk: false,
             epoch: 0,
             move_budget: MOVE_BURST,
             last_move: now,
+            chat_budget: CHAT_BURST,
+            last_chat: now,
             last_punch: None,
             stunned_until: None,
             tx,
@@ -195,6 +206,8 @@ impl Hub {
             ClientMessage::StreamState { is_streaming } => {
                 state.set_streaming(user_id, is_streaming, now)
             }
+            ClientMessage::ChatMessage { text } => state.chat(user_id, &text, now),
+            ClientMessage::AfkState { is_afk } => state.set_afk(user_id, is_afk, now),
         }
     }
 
@@ -368,6 +381,33 @@ impl HubState {
         }
         player.is_streaming = is_streaming;
         self.broadcast(&ServerMessage::StreamState { user_id, is_streaming }, None, now);
+    }
+
+    /// Publica un mensaje en este hub. Si no se admite, solo se entera quien lo escribió.
+    fn chat(&mut self, user_id: Uuid, text: &str, now: Instant) {
+        let Some(player) = self.players.get_mut(&user_id) else { return };
+        let text = match chat::clean(text) {
+            Ok(Some(text)) => text,
+            Ok(None) => return,
+            Err(code) => return self.send_to(user_id, &ServerMessage::error(code)),
+        };
+        let elapsed = now.duration_since(player.last_chat);
+        player.last_chat = now;
+        player.chat_budget = (player.chat_budget + elapsed.div_duration_f32(CHAT_REFILL)).min(CHAT_BURST);
+        if player.chat_budget < 1.0 {
+            return self.send_to(user_id, &ServerMessage::error(ErrorCode::ChatTooFast));
+        }
+        player.chat_budget -= 1.0;
+        self.broadcast(&ServerMessage::ChatMessage { user_id, text }, None, now);
+    }
+
+    fn set_afk(&mut self, user_id: Uuid, is_afk: bool, now: Instant) {
+        let Some(player) = self.players.get_mut(&user_id) else { return };
+        if player.is_afk == is_afk {
+            return;
+        }
+        player.is_afk = is_afk;
+        self.broadcast(&ServerMessage::AfkState { user_id, is_afk }, None, now);
     }
 }
 
@@ -553,6 +593,78 @@ mod tests {
         assert_eq!(messages.len(), 2, "{messages:?}");
         assert!(messages[0].contains("STREAM_STATE") && messages[0].contains("false"));
         assert!(messages[1].contains("LEAVE"));
+    }
+
+    fn say(text: &str) -> ClientMessage {
+        ClientMessage::ChatMessage { text: text.into() }
+    }
+
+    #[test]
+    fn chat_reaches_everyone_in_the_hub_as_plain_text() {
+        let (hub, mut a, mut b, now) = duel();
+        let elsewhere = Hub::new("otro".into(), None, true, now);
+        let mut outsider = join(&elsewhere, &user("c"), now);
+        for client in [&mut a, &mut b, &mut outsider] {
+            drain(client);
+        }
+
+        send(&hub, &a, say("  <b>hola</b>\n\u{202e} "), now);
+        let expected =
+            format!(r#"{{"type":"CHAT_MESSAGE","user_id":"{}","text":"<b>hola</b>"}}"#, a.id);
+        assert_eq!(drain(&mut a), [expected.clone()]);
+        assert_eq!(drain(&mut b), [expected]);
+        assert!(drain(&mut outsider).is_empty());
+
+        // Vacío no molesta a nadie; demasiado largo solo avisa a quien lo escribió.
+        send(&hub, &a, say(" \n "), now);
+        send(&hub, &a, say(&"a".repeat(chat::MAX_CHARS + 1)), now);
+        let notices = drain(&mut a);
+        assert!(notices.len() == 1 && notices[0].contains("CHAT_TOO_LONG"), "{notices:?}");
+        assert!(drain(&mut b).is_empty());
+    }
+
+    #[test]
+    fn chat_allows_a_burst_and_then_slows_down() {
+        let (hub, mut a, mut b, now) = duel();
+        drain(&mut a);
+        drain(&mut b);
+        for i in 0..8 {
+            send(&hub, &a, say(&format!("mensaje {i}")), now);
+        }
+        assert_eq!(drain(&mut b).len(), CHAT_BURST as usize);
+        let rejected = drain(&mut a).iter().filter(|m| m.contains("CHAT_TOO_FAST")).count();
+        assert_eq!(rejected, 3);
+
+        // El límite es de cada uno, y se recupera con el tiempo.
+        send(&hub, &b, say("yo sí puedo"), now);
+        assert_eq!(drain(&mut a).len(), 1);
+        send(&hub, &a, say("aún no"), now + CHAT_REFILL / 2);
+        send(&hub, &a, say("ahora"), now + CHAT_REFILL + Duration::from_millis(1));
+        let heard = drain(&mut b);
+        assert!(heard.len() == 2 && heard[1].contains("ahora"), "{heard:?}");
+    }
+
+    #[test]
+    fn afk_is_shared_once_and_seen_by_newcomers() {
+        let (hub, mut a, mut b, now) = duel();
+        drain(&mut a);
+        drain(&mut b);
+        let afk = |is_afk| ClientMessage::AfkState { is_afk };
+        send(&hub, &b, afk(true), now);
+        send(&hub, &b, afk(true), now);
+        let expected = format!(r#"{{"type":"AFK_STATE","user_id":"{}","is_afk":true}}"#, b.id);
+        assert_eq!(drain(&mut a), [expected]);
+
+        // Un golpe lo mueve, pero no lo despierta: eso solo lo hace su propia actividad.
+        send(&hub, &a, ClientMessage::Punch, now);
+        assert!(view(&hub, &b).x > 400.0 && view(&hub, &b).is_afk);
+        let mut late = join(&hub, &user("c"), now);
+        assert_eq!(drain(&mut late)[0].matches(r#""is_afk":true"#).count(), 1);
+
+        drain(&mut a);
+        send(&hub, &b, afk(false), now);
+        assert!(drain(&mut a)[0].contains(r#""is_afk":false"#));
+        assert!(!view(&hub, &b).is_afk);
     }
 
     #[test]

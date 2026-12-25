@@ -6,6 +6,9 @@ const INTERPOLATION_MS = 110;
 const SAMPLE_GAP_MS = 60;
 const PUNCH_ANIMATION_MS = 340;
 const HURT_MS = 520;
+/** Se duerme poco a poco y despierta de golpe. */
+const DOZE_RATE = 2.6;
+const WAKE_RATE = 14;
 
 const easeOut = (t) => 1 - (1 - t) ** 3;
 const approach = (rate, dt) => 1 - Math.exp(-rate * dt);
@@ -15,12 +18,14 @@ export class Player {
     this.id = view.user_id;
     this.username = view.username;
     this.appearance = view.appearance;
+    this.accent = view.appearance.outfit_color; // Su color en el chat.
     this.x = view.x;
     this.y = view.y;
     this.facing = { x: view.facing_x, y: view.facing_y };
     this.figure = new Figure(view.appearance); // Suaviza el giro y arrastra pelo y ropa.
     this.seat = view.seat;
     this.isStreaming = view.is_streaming;
+    this.isAfk = view.is_afk === true;
     this.epoch = view.epoch;
     this.samples = [{ t: now, x: view.x, y: view.y }];
     this.slide = null; // desplazamiento impuesto: golpe, sentarse, levantarse
@@ -33,7 +38,13 @@ export class Player {
     this.stunnedUntil = 0;
     this.isSpeaking = false;
     this.voice = 0; // `isSpeaking` suavizado, 0..1
+    this.doze = Number(this.isAfk); // `isAfk` suavizado, 0..1
     this.screen = null; // <video> para la cabeza-pantalla, si lo hay
+    this.bubble = null; // { text, at }: lo último que escribió, mientras flota sobre su cabeza
+  }
+
+  say(text, now) {
+    this.bubble = { text, at: now };
   }
 
   /** Nueva posición recibida del servidor (solo jugadores remotos). */
@@ -63,6 +74,7 @@ export class Player {
       this.animateWalk(this.slide ? 0 : speed, dt);
     }
     this.voice += (Number(this.isSpeaking) - this.voice) * approach(10, dt);
+    this.doze += (Number(this.isAfk) - this.doze) * approach(this.isAfk ? DOZE_RATE : WAKE_RATE, dt);
     this.figure.animate(dt, this.pose(now));
   }
 
@@ -106,6 +118,7 @@ export class Player {
       streaming: this.isStreaming,
       screen: this.screen,
       voice: this.voice,
+      doze: this.doze,
       time: now / 1000,
     };
   }

@@ -24,6 +24,8 @@ pub enum ErrorCode {
     NotInHub,
     LivekitNotConfigured,
     BadMessage,
+    ChatTooLong,
+    ChatTooFast,
     SessionReplaced,
     Internal,
 }
@@ -49,6 +51,8 @@ impl ErrorCode {
             Self::NotInHub => "Entra al hub antes de conectar la voz.",
             Self::LivekitNotConfigured => "Voz/pantalla desactivada en este servidor.",
             Self::BadMessage => "El servidor no entendió el mensaje.",
+            Self::ChatTooLong => "El mensaje no puede pasar de 240 caracteres.",
+            Self::ChatTooFast => "Vas muy rápido. Espera un momento y vuelve a enviarlo.",
             Self::SessionReplaced => "Entraste a este hub desde otra ventana.",
             Self::Internal => "Error interno del servidor.",
         }
@@ -59,7 +63,9 @@ impl ErrorCode {
             Self::InvalidUsername
             | Self::InvalidPassword
             | Self::InvalidHubName
-            | Self::BadMessage => StatusCode::BAD_REQUEST,
+            | Self::BadMessage
+            | Self::ChatTooLong => StatusCode::BAD_REQUEST,
+            Self::ChatTooFast => StatusCode::TOO_MANY_REQUESTS,
             Self::BadCredentials
             | Self::Unauthorized
             | Self::HubPasswordRequired

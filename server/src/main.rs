@@ -1,5 +1,6 @@
 mod api;
 mod auth;
+mod chat;
 mod cors;
 mod error;
 mod hub;

@@ -1,6 +1,6 @@
 # Vispas
 
-Hub social de escritorio para Windows y macOS: salas con un sillón en el centro, personajes personalizables, golpes con física ligera, voz grupal y una cabeza que se convierte en pantalla compartida.
+Hub social de escritorio para Windows y macOS: salas con un sillón en el centro, personajes personalizables, golpes con física ligera, chat con burbujas, voz grupal y una cabeza que se convierte en pantalla compartida.
 
 - `server/`: servidor autoritativo en Rust (axum + WebSockets).
 - `app/`: cliente de escritorio con Tauri v2, ES modules sin bundler y Canvas 2D.
@@ -84,6 +84,8 @@ La primera compilación de cada parte tarda más; las siguientes, unos segundos.
 4. Con el otro personaje, ponte delante y golpea: sale volando del sillón.
 5. Pulsa **Compartir pantalla**: la cabeza pasa a ser una pantalla con `LIVE`, no te mueves y los golpes no te afectan.
 6. Acércate con el otro y pulsa `E` para ver la pantalla.
+7. Pulsa `Enter` y escribe. El mensaje queda en el panel y sale en una burbuja sobre tu cabeza; mientras escribes, las teclas no mueven al personaje.
+8. Deja una ventana quieta 5 minutos: ese personaje se duerme y todos lo ven `AFK`. Despierta con el ratón, una tecla o la voz. Para no esperar, baja `AFK_TIMEOUT_MS` en `app/src/js/config.js`.
 
 ### Probar voz y pantalla con dos ventanas
 
@@ -93,9 +95,10 @@ Usa **auriculares**: con dos ventanas en la misma máquina, el micrófono recoge
 2. Habla: bajo los pies del personaje laten unos segmentos verdes (junto a la cabeza si está sentado). Como las dos ventanas usan el mismo micrófono, se iluminan ambas; silencia una para distinguirlas.
 3. El botón de micrófono te silencia. El de auriculares deja de reproducir a los demás y también te silencia.
 4. Pulsa el nombre del hub (arriba a la izquierda) para ver la lista de jugadores y ajustar el volumen de cada uno, de 0 % a 150 %.
-5. Pulsa **Compartir pantalla** y elige qué compartir en el selector del sistema. Si cancelas, no pasa nada.
+5. Marca **Incluir audio** si quieres que se oiga, pulsa **Compartir pantalla** y elige qué compartir en el selector del sistema. Si cancelas, no pasa nada. Si el sistema no entrega el audio, se comparte solo la imagen y la app lo avisa.
 6. Con el otro personaje, acércate y pulsa `E`. El vídeo solo se descarga mientras lo miras: se corta al cerrar el visor, si un golpe te aleja o si la otra persona deja de compartir.
-7. Detén la captura desde el control del sistema: la cabeza vuelve a la normalidad para todos.
+7. En la barra del visor tienes el volumen de la pantalla (aparte del de la voz), la ventana compacta para seguir en la sala, el modo cine y la pantalla completa.
+8. Detén la captura desde el control del sistema: la cabeza vuelve a la normalidad para todos.
 
 **Si no se oye tu micrófono en macOS**, revisa Ajustes del Sistema → Privacidad y seguridad → Micrófono. Con `npm run dev`, el permiso puede aparecer a nombre de la terminal en vez de Vispas.
 
@@ -111,7 +114,8 @@ cd server && LIVEKIT_URL= LIVEKIT_API_KEY= LIVEKIT_API_SECRET= cargo run
 | `Espacio` / clic izquierdo | Golpear (con el ratón, hacia el cursor) |
 | `E` | Acción más cercana: sentarse, levantarse o ver pantalla |
 | `F` | Segunda acción, cuando hay dos a la vez |
-| `Esc` | Cerrar la pantalla que estás viendo |
+| `Enter` | Abrir el chat y, dentro de él, enviar |
+| `Esc` | Cerrar el chat. En el visor, salir de la pantalla completa o del modo cine y, después, cerrarlo |
 
 ## Configuración
 
@@ -127,7 +131,7 @@ Variables del servidor. Se leen del entorno y, si no están, de `server/.env`:
 | `PORT` | Puerto | `3001` |
 | `HUB_TTL_SECS` | Segundos que dura un hub vacío | `300` |
 
-La app usa el servidor que diga la última línea de `app/src/js/config.js`. Va dentro del instalador: si la cambias, vuelve a compilar.
+La app usa el servidor que diga la última línea de `app/src/js/config.js`. En ese archivo está también `AFK_TIMEOUT_MS`, el tiempo sin actividad hasta el `AFK`. Van dentro del instalador: si los cambias, vuelve a compilar.
 
 ## Arte
 
@@ -139,7 +143,10 @@ Todo se dibuja con polígonos planos en Canvas 2D, sin imágenes ni contornos. L
 | Luz, sombras y orden de las facetas | `facets.js` |
 | Personaje | `character.js`, con `body.js`, `hair.js`, `outfit.js` y la cabeza-pantalla en `screen.js` |
 | Sala, sillón y estudio del creador | `scenery.js` |
+| Burbujas del chat | `bubble.js`; el sitio de nombres, avisos y burbujas lo reparte `app/src/js/room/labels.js` |
 | Grano de papel y viñeta | `atmosphere.js` |
+
+Los efectos de sonido también se generan en la app, con Web Audio (`app/src/js/sfx.js`): no hay archivos de audio.
 
 El corte de la prenda no tiene campo propio en el protocolo: va en los dos bits más bajos del azul de `outfit_color`, donde el cambio de color no se nota.
 
@@ -163,7 +170,7 @@ cd server && cargo test
 cd server && cargo build && node tests/smoke.mjs
 ```
 
-La segunda arranca dos servidores propios (puertos 3101 y 3102, este sin LiveKit) y comprueba por red cuentas, hubs, rechazos, golpes, tokens de LiveKit, aforo y limpieza, además de que las cuentas y sesiones sobreviven a un reinicio. Usa una base de datos temporal y credenciales ficticias: no toca tus datos ni se conecta a LiveKit Cloud.
+La segunda arranca dos servidores propios (puertos 3101 y 3102, este sin LiveKit) y comprueba por red cuentas, hubs, rechazos, golpes, chat, AFK, tokens de LiveKit, aforo y limpieza, además de que las cuentas y sesiones sobreviven a un reinicio. Usa una base de datos temporal y credenciales ficticias: no toca tus datos ni se conecta a LiveKit Cloud.
 
 ## Publicar
 
@@ -241,16 +248,16 @@ Para usar `npm run dev` contra la nube, añade `http://127.0.0.1:1430` a `ALLOWE
 
 El código tiene que estar en un repositorio de GitHub.
 
-1. Sube la versión en `app/src-tauri/tauri.conf.json`. El primer release ya está en `0.1.0`.
+1. Sube la versión en `app/src-tauri/tauri.conf.json`, `app/src-tauri/Cargo.toml` y `app/package.json`.
 2. Haz commit y push.
-3. Crea el tag con esa misma versión y súbelo:
+3. Crea el tag con esa misma versión y súbelo. Para la `0.3.0`, por ejemplo:
 
 ```bash
-git tag v0.1.0
+git tag v0.3.0
 ```
 
 ```bash
-git push origin v0.1.0
+git push origin v0.3.0
 ```
 
 `.github/workflows/release.yml` prueba el servidor y su imagen de Docker, compila el `.dmg`, el `.exe` y el `.msi`, y los publica juntos en Releases. Se detiene si el tag no coincide con la versión o si `config.js` no apunta a una dirección `https://`.
@@ -280,6 +287,9 @@ WebSocket: `GET /ws?hub=&token=&password=`. El primer mensaje del cliente debe s
 
 Los mensajes están definidos en `server/src/protocol.rs`. El campo `epoch` evita que un `MOVE` que ya iba en camino deshaga un golpe o un asiento.
 
+- **Chat:** `CHAT_MESSAGE { text }` llega a todo el hub, también a quien lo envía, con su `user_id`. El límite son 240 caracteres y 5 mensajes seguidos, que se recuperan a razón de uno cada 1,5 s. Si te pasas, llega `ERROR` con `CHAT_TOO_LONG` o `CHAT_TOO_FAST` y la conexión sigue. El servidor quita los caracteres invisibles, pero no escapa HTML: el cliente debe pintarlo siempre como texto.
+- **AFK:** cada cliente avisa de su estado con `AFK_STATE { is_afk }` y el servidor lo reenvía con su `user_id`. Quien entra después lo recibe en el campo `is_afk` de cada jugador.
+
 ## Estado actual
 
 - **Las cuentas viven en SQLite** (`server/src/users.rs`). Las sesiones son tokens firmados que duran 90 días (`server/src/session.rs`); cambiar `SESSION_SECRET` las cierra todas.
@@ -288,4 +298,5 @@ Los mensajes están definidos en `server/src/protocol.rs`. El campo `epoch` evit
 - **CORS solo frena a los navegadores.** Lo que protege las cuentas es el token de sesión.
 - **La voz y la pantalla** viven en `app/src/js/media.js`, el único módulo que conoce LiveKit. El SDK (`livekit-client` 2.26.3, Apache-2.0) está copiado en `app/src/vendor/` porque la app no usa bundler.
 - **Solo quien comparte ve su pantalla en la cabeza del personaje.** Los demás ven una animación hasta que abren el visor, para no descargar vídeo que nadie mira.
-- **La pantalla se comparte sin sonido.**
+- **El audio de la pantalla depende del sistema.** En Windows lo ofrece el propio selector. En macOS, WebKit solo entrega la imagen, así que ahí se comparte sin sonido.
+- **El chat no se guarda:** cada persona ve los mensajes desde que entró.

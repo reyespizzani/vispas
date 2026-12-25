@@ -20,6 +20,7 @@ export const COLORS = {
   amber: "#F59E0B", // lámpara, tu personaje
   // Papel: texto y planos de luz.
   cream: "#F4EBDD",
+  fog: "#9FADC6", // texto secundario, ausencia
 };
 
 // --- Mezclas en OKLab: los tonos intermedios no se ensucian como en RGB -------------
@@ -72,6 +73,13 @@ export function nearest(hex, options) {
   const target = toLab(hex);
   const distance = (option) => Math.hypot(...toLab(option).map((value, i) => value - target[i]));
   return options.reduce((best, option) => (distance(option) < distance(best) ? option : best));
+}
+
+/** El mismo color, aclarado lo justo para leerse como texto sobre pizarra. */
+export function legible(hex) {
+  const [enough, light] = [0.74, toLab(COLORS.cream)[0]];
+  const [lightness] = toLab(hex);
+  return lightness >= enough ? hex : mix(hex, COLORS.cream, (enough - lightness) / (light - lightness));
 }
 
 /** `#RRGGBB` con transparencia. */

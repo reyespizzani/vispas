@@ -95,7 +95,7 @@ const REST = {
   x: 0, y: 0, hop: 0, facing: { x: 0, y: 1 },
   walkPhase: 0, moving: 0, seated: false,
   punch: 1, hurt: 0, push: { x: 0, y: 0 },
-  streaming: false, screen: null, voice: 0, wave: 0, glance: 0, time: 0,
+  streaming: false, screen: null, voice: 0, doze: 0, wave: 0, glance: 0, time: 0,
 };
 
 const STRIDE = 0.66;
@@ -117,6 +117,9 @@ const FACE_SHADE = sheets(
 );
 
 const INK = "#1A2033";
+
+/** Una Z tallada en un cuadro de lado 1, apoyada en (0, 0). */
+const ZED = [0.1, -1, 1.08, -1, 0.98, -0.72, 0.42, -0.25, 0.94, -0.25, 0.88, 0, -0.06, 0, 0.04, -0.28, 0.6, -0.75, 0.04, -0.75];
 
 export class Figure {
   #stage = new Stage();
@@ -247,10 +250,10 @@ export class Figure {
 
     // --- Tronco
     const twist = swing * 0.32 - fist * hit * 0.58;
-    const tilt = lean(
-      heading.x * (p.moving * 0.17 + Math.max(0, hit) * 0.2 - Math.max(0, -hit) * 0.08),
-      heading.y * (p.moving * 0.17 + Math.max(0, hit) * 0.2 - Math.max(0, -hit) * 0.08),
-    );
+    // Dormido, los hombros se vencen un poco hacia delante y suben y bajan al respirar.
+    const slump = p.doze * (0.09 + Math.sin(p.time * 1.5) * 0.025) * (1 - p.hurt);
+    const forward = p.moving * 0.17 + Math.max(0, hit) * 0.2 - Math.max(0, -hit) * 0.08 + slump;
+    const tilt = lean(heading.x * forward, heading.y * forward);
     const chest = chain(fall, tilt, turn(this.body + twist), roll(rest * 0.035));
     const cloth = { drag: this.#clothDrag };
     const trunk = add(outfit.trunk, chest, pelvis);
@@ -264,7 +267,7 @@ export class Figure {
     const [collarFar, collarNear] = stage.split(add(outfit.collar, chest, pelvis, cloth), top[1]);
 
     // --- Brazos
-    const breath = Math.sin(p.time * 1.9) * 0.02;
+    const breath = Math.sin(p.time * 1.9) * (0.02 + p.doze * 0.03);
     const arms = [-1, 1].map((side) => {
       const phase = p.walkPhase + (side > 0 ? 0 : Math.PI);
       let forward = Math.sin(phase) * STRIDE * p.moving + 0.04 - p.moving * 0.1;
@@ -329,7 +332,12 @@ export class Figure {
     const nod = p.hurt * 0.35;
     // De perfil, la cara se abre un poco hacia la cámara para que se lea la expresión.
     const gaze = this.head - Math.sin(this.head) * 0.26 + p.glance;
-    const skull = chain(fall, lean(p.push.x * nod, p.push.y * nod), turn(gaze), roll(p.wave * 0.09 - rest * 0.05));
+    // Dormido, la barbilla cae hacia el pecho y cabecea con la respiración.
+    const drowse = p.doze * (0.34 + Math.sin(p.time * 1.5 - 0.6) * 0.045) * (1 - p.hurt);
+    const skull = chain(
+      fall, lean(p.push.x * nod, p.push.y * nod), turn(gaze),
+      pitch(-drowse), roll(p.wave * 0.09 - rest * 0.05 + p.doze * 0.07),
+    );
     const pivot = move(chest, pelvis, [0, 0.8, BONES.neck]);
     this.place = (point) => project(move(skull, pivot, point));
     const [headX, headY] = this.place([0, 0, p.streaming ? 19 : 12]);
@@ -379,6 +387,7 @@ export class Figure {
       ...tresses,
       hit > -0.6 && p.punch > 0.2 && p.punch < 0.5 && this.#smear,
       ...pick((arm) => arm.depth >= -2 && arm.raised),
+      p.doze > 0.3 && !p.streaming && this.#snore,
     ].filter(Boolean);
     this.#casters = this.#order.filter((item) => typeof item !== "function");
   }
@@ -397,17 +406,21 @@ export class Figure {
   }
 
   #face = (ctx) => {
-    const { punch, hurt, seated, voice, wave, time } = this.pose;
+    const { punch, hurt, seated, voice, doze, wave, time } = this.pose;
     const angry = punch < 1;
+    const asleep = doze > 0.55 && !angry;
     const blink = (time * 0.27) % 1 > 0.965 ? 0.12 : 1;
-    const open = angry ? 0.62 : Math.min(blink, seated ? 0.6 : 1);
-    const frown = angry ? 1.7 : hurt > 0.2 ? -1.2 : 0;
+    const open = angry ? 0.62 : Math.min(blink, seated ? 0.6 : 1, 1 - doze);
+    const frown = angry ? 1.7 : hurt > 0.2 ? -1.2 : asleep ? -0.5 : 0;
 
     for (const side of [-1, 1]) {
       // Recorridos en el mismo sentido a los dos lados, para saber si miran a cámara.
       const at = (points) => (side > 0 ? points : [...points].reverse()).map(([u, v]) => [u * side, v]);
       if (hurt > 0.2) {
         this.#feature(ctx, INK, at([[1.8, 14.4], [6.6, 12.6], [1.8, 10.6], [1.8, 11.9], [4.2, 12.6], [1.8, 13.1]]));
+      } else if (asleep) {
+        // Párpados caídos: dos trazos en ángulo, con la punta hacia abajo.
+        this.#feature(ctx, INK, at([[1.9, 12.9], [2.3, 13.9], [4.5, 12.7], [6.8, 13.9], [7.3, 12.9], [4.6, 11.2]]));
       } else {
         const lid = (v) => 11.7 + (v - 11.7) * open;
         this.#feature(ctx, INK, at([[2.2, lid(13.3)], [2.9, lid(14.3)], [6.7, lid(14.7)], [5.8, 11.5], [3.4, 11.5]]));
@@ -422,6 +435,7 @@ export class Figure {
     if (hurt > 0.2) this.#feature(ctx, INK, [[-2.4, 5.6], [0, 6.4], [2.6, 5.2], [1.4, 2.4], [-1.6, 2.8]]);
     else if (angry) this.#feature(ctx, INK, [[-3, 4.6], [0, 5.4], [3, 4.6], [2.4, 3.4], [0, 4], [-2.4, 3.4]]);
     else if (talk > 0.12) this.#feature(ctx, INK, [[-2.6, 5], [0, 5.3], [2.8, 5], [1.4, 4 - talk * 2.4], [-1.2, 4 - talk * 2.4]]);
+    else if (asleep) this.#feature(ctx, INK, [[-1.5, 4.9], [0.2, 5.4], [1.9, 4.8], [1.1, 3.5], [-0.8, 3.5]]);
     else if (wave > 0.5) this.#feature(ctx, INK, [[-3.2, 5.6], [0, 5], [3.6, 5.9], [2, 3], [-1.2, 2.8]]);
     else this.#feature(ctx, INK, [[-2.6, 4.6], [0, 5.3], [3.2, 5.2], [2.2, 4], [0, 4.2]]);
   };
@@ -437,6 +451,23 @@ export class Figure {
       polygon(ctx, [x + dx * 3 - dy * width, y + dy * 3 + dx * width, x + dx * 3 + dy * width, y + dy * 3 - dx * width, x - dx * reach, y - dy * reach], color);
     wedge(46 * fade + 8, 7, alpha(COLORS.cream, 0.85));
     wedge(28 * fade + 6, 3.4, COLORS.ember);
+  };
+
+  /** Tres zetas que suben desde la sien, crecen y se desvanecen por turnos. */
+  #snore = (ctx) => {
+    const { time, doze } = this.pose;
+    const { x, y, half, top } = this.headBox;
+    const [low, high] = [y + 9, top + 5];
+    for (let i = 0; i < 3; i++) {
+      const t = (time * 0.26 + i / 3) % 1;
+      const size = 4.4 + t * 5;
+      const [left, base] = [x + half - 2 + t * 25, low + (high - low) * t + Math.sin(time * 2.2 + i * 2)];
+      const shape = (dx, dy) => ZED.map((value, j) => (j % 2 ? base + dy : left + dx) + value * size);
+      ctx.globalAlpha = Math.min(1, t * 6, (1 - t) * 3.2) * Math.min(1, (doze - 0.3) * 2);
+      polygon(ctx, shape(1.1, 1.1), COLORS.shadow);
+      polygon(ctx, shape(0, 0), COLORS.cream);
+    }
+    ctx.globalAlpha = 1;
   };
 
   #panel = (ctx) => {

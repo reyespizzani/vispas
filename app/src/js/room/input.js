@@ -7,22 +7,28 @@ const DIRECTIONS = {
   KeyD: [1, 0], ArrowRight: [1, 0],
 };
 
+/** Mientras se escribe, las teclas son del texto: ni moverse, ni golpear, ni E, ni F. */
+const isWriting = ({ target }) => target.matches?.("input:not([type=range]), textarea") ?? false;
+
 export class Input {
   #held = new Set();
   #abort = new AbortController();
 
   /**
-   * @param {object} actions `{ canvas, onInteract, onView, onCancel, onPunch }`.
+   * @param {object} actions `{ canvas, onInteract, onView, onCancel, onPunch, onChat }`.
    * `onPunch` recibe la posición del clic, o nada si fue con el teclado.
    */
-  constructor({ canvas, onInteract, onView, onCancel, onPunch }) {
+  constructor({ canvas, onInteract, onView, onCancel, onPunch, onChat }) {
     const { signal } = this.#abort;
-    const actions = { Space: () => onPunch(), KeyE: onInteract, KeyF: onView, Escape: onCancel };
+    const actions = {
+      Space: () => onPunch(), KeyE: onInteract, KeyF: onView, Escape: onCancel, Enter: onChat, NumpadEnter: onChat,
+    };
     window.addEventListener("keydown", (event) => {
       const { code, repeat } = event;
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      // En un control de volumen, las flechas son suyas.
+      if (isWriting(event) || event.metaKey || event.ctrlKey || event.altKey) return;
+      // En un control de volumen, las flechas son suyas; en un botón con el foco, Enter lo pulsa.
       if (event.target.type === "range" && code.startsWith("Arrow")) return;
+      if (event.target.tagName === "BUTTON" && code.endsWith("Enter")) return;
       if (code in DIRECTIONS) this.#held.add(code);
       else if (!(code in actions)) return;
       else if (!repeat) actions[code]();
@@ -30,7 +36,7 @@ export class Input {
     }, { signal });
     window.addEventListener("keyup", (event) => {
       this.#held.delete(event.code);
-      if (event.code === "Space") event.preventDefault();
+      if (event.code === "Space" && !isWriting(event)) event.preventDefault();
     }, { signal });
     window.addEventListener("blur", () => this.release(), { signal });
     canvas.addEventListener("pointerdown", (event) => {

@@ -47,6 +47,10 @@ export class PeoplePanel {
     for (const [id, row] of this.#rows) row.classList.toggle("speaking", speakers.has(id));
   }
 
+  setAway(id, isAway) {
+    this.#rows.get(id)?.classList.toggle("away", isAway);
+  }
+
   /** Actualiza micrófonos y disponibilidad según el estado de la voz. */
   refresh() {
     const ready = this.media.status === "ready";
@@ -58,7 +62,7 @@ export class PeoplePanel {
     }
   }
 
-  #createRow({ id, username }) {
+  #createRow({ id, username, isAfk }) {
     const isSelf = id === this.selfId;
     const row = el(
       "li",
@@ -66,8 +70,10 @@ export class PeoplePanel {
       el("span", { className: "person" },
         el("span", { className: "person-name" }, username),
         isSelf ? el("small", {}, "tú") : null,
+        el("small", { className: "person-away" }, "AFK"),
         icon("mic-off")),
     );
+    row.classList.toggle("away", isAfk);
     if (isSelf) return row;
 
     const volume = this.media.volumeOf(id);

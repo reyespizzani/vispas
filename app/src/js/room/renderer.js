@@ -2,30 +2,32 @@
 import { bake } from "../dom.js";
 import { paintVignette } from "../draw/atmosphere.js";
 import { SHADOW, traceShape } from "../draw/facets.js";
-import { COLORS, FONT, alpha, polygon } from "../draw/palette.js";
+import { COLORS, alpha, polygon } from "../draw/palette.js";
 import {
   FLOOR_SHAPE, LAMP_BLEED, SOFA_BLEED,
   drawLamp, drawLampLight, drawRoom, drawSofa, furnitureShadows, lampFoot, sofaShape,
 } from "../draw/scenery.js";
+import { Labels } from "./labels.js";
 
 /** Aire alrededor de la sala para que el HUD no la tape. */
 const MARGIN = { x: 24, top: 64, bottom: 88 };
-/** Tamaño mínimo en pantalla de las etiquetas: en ventanas pequeñas no se encogen con la sala. */
-const LABEL_SCALE = 0.92;
-/** Desvíos que prueba una etiqueta, en anchos y altos de sí misma. */
-const DETOURS = [0, 1.15, 2.3, 3.45, 4.6, 5.75].flatMap((up) =>
-  [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9].map((across) => [across, up]));
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 export class Renderer {
-  #shifts = new WeakMap(); // jugador -> cuánto se ha apartado su etiqueta para no tapar a nadie
+  #target = null; // Encuadre al que tiende `view`.
+  #inset = 0;
+  #lastDraw = 0;
 
-  constructor(canvas, world) {
+  /** `inset()`: píxeles que ocupa a la derecha un panel abierto; la sala se aparta de él. */
+  constructor(canvas, world, { inset = () => 0 } = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
     this.world = world;
-    this.view = { scale: 1, x: 0, y: 0, dpr: 1 };
+    this.inset = inset;
+    this.view = null; // { scale, x, y, dpr }
     this.shadows = furnitureShadows(world);
-    this.#layout();
+    this.labels = new Labels(world);
+    this.#layout(performance.now());
   }
 
   /** Convierte una posición del ratón (píxeles CSS) a coordenadas de la sala. */
@@ -34,27 +36,39 @@ export class Renderer {
     return { x: (clientX - x) / scale, y: (clientY - y) / scale };
   }
 
-  #layout() {
+  #layout(now) {
+    const dt = Math.min(0.05, Math.max(0, now - this.#lastDraw) / 1000);
+    this.#lastDraw = now;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const [w, h] = [this.canvas.clientWidth, this.canvas.clientHeight];
     const [pw, ph] = [Math.round(w * dpr), Math.round(h * dpr)];
-    if (this.background && this.canvas.width === pw && this.canvas.height === ph) return;
+    const inset = this.inset();
+    const resized = !this.view || this.canvas.width !== pw || this.canvas.height !== ph;
+    if (!resized && inset === this.#inset) return this.#approach(dt);
 
-    this.canvas.width = pw;
-    this.canvas.height = ph;
+    this.#inset = inset;
     const { width, height, sofa, seats } = this.world;
+    const room = w - inset;
     const scale = Math.max(
       0.2,
-      Math.min((w - MARGIN.x * 2) / width, (h - MARGIN.top - MARGIN.bottom) / height),
+      Math.min((room - MARGIN.x * 2) / width, (h - MARGIN.top - MARGIN.bottom) / height),
     );
-    this.view = {
+    const before = this.#target?.scale;
+    this.#target = {
       scale,
       dpr,
-      x: (w - width * scale) / 2,
+      x: (room - width * scale) / 2,
       y: MARGIN.top + (h - MARGIN.top - MARGIN.bottom - height * scale) / 2,
     };
+    if (resized) {
+      this.canvas.width = pw;
+      this.canvas.height = ph;
+      this.vignette = bake(w, h, Math.min(1, dpr / 2), (ctx) => paintVignette(ctx, w, h));
+    }
+    if (resized || reducedMotion.matches) this.view = { ...this.#target };
+    if (!resized && scale === before) return;
 
-    // El decorado no cambia: se pinta una vez por tamaño de ventana.
+    // El decorado no cambia: se pinta una vez por tamaño.
     const k = scale * dpr;
     this.background = bake(width, height, k, (ctx) => drawRoom(ctx, this.world));
     const { x: bx, top, bottom } = SOFA_BLEED;
@@ -67,7 +81,14 @@ export class Renderer {
       ctx.translate(left, tall);
       drawLamp(ctx);
     });
-    this.vignette = bake(w, h, Math.min(1, dpr / 2), (ctx) => paintVignette(ctx, w, h));
+  }
+
+  /** Al abrir o cerrar un panel, la sala se desplaza hasta su sitio en un par de décimas. */
+  #approach(dt) {
+    const [view, target] = [this.view, this.#target];
+    const k = 1 - Math.exp(-16 * dt);
+    const settled = Math.abs(target.x - view.x) < 0.3 && Math.abs(target.scale - view.scale) < 3e-4;
+    for (const key of ["scale", "x", "y"]) view[key] = settled ? target[key] : view[key] + (target[key] - view[key]) * k;
   }
 
   #stamp({ canvas, width, height }, x, y) {
@@ -76,7 +97,7 @@ export class Renderer {
 
   /** `scene`: { now, players, self, camera, cooldown, prompts, effects } */
   draw(scene) {
-    this.#layout();
+    this.#layout(scene.now);
     const { ctx, world } = this;
     const { scale, x, y, dpr } = this.view;
     const { now, players, self, camera } = scene;
@@ -113,7 +134,7 @@ export class Renderer {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.#stamp(this.vignette, 0, 0);
     toRoom();
-    this.#labels(players, self, scene.prompts, now);
+    this.labels.draw(ctx, { scale, y, dpr, target: this.#target.scale }, scene);
   }
 
   /** Muebles y personajes proyectan una única mancha: donde se cruzan no se oscurece más. */
@@ -195,109 +216,5 @@ export class Renderer {
         polygon(this.ctx, [px - 2, y - tall, px + 2.4, y - tall - 2, px + 2, y + tall, px - 2.4, y + tall + 2], i < 2 ? COLORS.emerald : alpha(COLORS.emerald, 0.6));
       }
     }
-  }
-
-  // --- Etiquetas --------------------------------------------------------------------------
-
-  /**
-   * Nombres e indicaciones, siempre por encima de todo. Cada una se aparta lo justo, hacia
-   * arriba o a un lado, para no tapar una cara ni otra etiqueta.
-   */
-  #labels(players, self, prompts, now) {
-    const { ctx } = this;
-    const zoom = Math.max(1, LABEL_SCALE / this.view.scale);
-    const heads = players.map(({ x, y, figure: { headBox } }) => ({
-      left: x + headBox.x - headBox.half,
-      right: x + headBox.x + headBox.half,
-      top: y + headBox.top,
-      bottom: y + headBox.y + 12,
-    }));
-    const taken = [...heads];
-    const free = (box) => taken.every((other) =>
-      box.left >= other.right + 3 || box.right <= other.left - 3 || box.top >= other.bottom || box.bottom <= other.top);
-    /** Mueve `box` al hueco libre más cercano y lo ocupa. */
-    const clear = (box) => {
-      const [width, height] = [box.right - box.left, box.bottom - box.top];
-      const spot = DETOURS
-        .map(([across, up]) => ({ dx: across * width, dy: -up * height }))
-        .sort((a, b) => Math.hypot(a.dx, a.dy) - Math.hypot(b.dx, b.dy))
-        .map(({ dx, dy }) => ({ left: box.left + dx, right: box.right + dx, top: box.top + dy, bottom: box.bottom + dy }))
-        .find((option) => option.left > 0 && option.right < this.world.width && free(option)) ?? box;
-      taken.push(spot);
-      return spot;
-    };
-    const place = (cx, bottom, width, height) => {
-      const half = (width * zoom) / 2;
-      const middle = Math.max(half + 6, Math.min(this.world.width - half - 6, cx));
-      return { left: middle - half, right: middle + half, top: bottom - height * zoom, bottom };
-    };
-    const at = (box, paint) => {
-      ctx.save();
-      ctx.translate(box.left, box.top);
-      ctx.scale(zoom, zoom);
-      paint();
-      ctx.restore();
-    };
-
-    ctx.textBaseline = "middle";
-    ctx.textAlign = "left";
-    // Quien está más cerca de la cámara conserva su sitio; los de detrás se apartan.
-    const order = players.map((player, i) => ({ player, head: heads[i] })).sort((a, b) => b.player.y - a.player.y);
-    for (const { player, head } of order) {
-      ctx.font = `700 13px ${FONT}`;
-      const width = ctx.measureText(player.username).width + 20;
-      const owner = (head.left + head.right) / 2;
-      const home = place(owner, head.top - 7, width, 20);
-      const spot = clear(home);
-      // El desvío se suaviza para que las etiquetas no salten.
-      const wanted = { x: spot.left - home.left, y: spot.top - home.top };
-      const shift = this.#shifts.get(player) ?? wanted;
-      shift.x += (wanted.x - shift.x) * 0.2;
-      shift.y += (wanted.y - shift.y) * 0.2;
-      this.#shifts.set(player, shift);
-      const left = home.left + shift.x;
-      at({ left, top: home.top + shift.y }, () =>
-        this.#nameTag(player, width, (owner - left) / zoom, player === self));
-    }
-    for (const prompt of prompts) {
-      ctx.font = `700 14px ${FONT}`;
-      const width = ctx.measureText(prompt.label).width + 49;
-      at(clear(place(prompt.x, prompt.y + 32 * zoom, width, 32)), () => this.#prompt(prompt, width, now));
-    }
-  }
-
-  #plate(w, h, cut, color, dx = 0, dy = 0) {
-    polygon(this.ctx, [dx, dy, dx + w - cut, dy, dx + w, dy + cut, dx + w, dy + h, dx + cut, dy + h, dx, dy + h - cut], color);
-  }
-
-  /** `owner`: dónde queda su dueño a lo ancho de la etiqueta. */
-  #nameTag({ username, voice }, width, owner, isSelf) {
-    const { ctx } = this;
-    const speaking = voice > 0.4;
-    this.#plate(width, 20, 5, alpha(COLORS.abyss, 0.9));
-    // Cuña que señala a su dueño; ámbar la tuya, esmeralda si está hablando.
-    const mark = speaking ? COLORS.emerald : isSelf ? COLORS.amber : alpha(COLORS.abyss, 0.9);
-    const tip = Math.max(10, Math.min(width - 6, owner));
-    polygon(ctx, [tip - 5, 20, tip + 5, 20, Math.max(4, Math.min(width - 2, owner)), 25], mark);
-    ctx.font = `700 13px ${FONT}`;
-    ctx.fillStyle = speaking ? COLORS.emerald : isSelf ? "#FFC568" : COLORS.cream;
-    ctx.fillText(username, 10, 10.8);
-  }
-
-  #prompt({ key, label }, width, now) {
-    const { ctx } = this;
-    const nudge = Math.max(0, Math.sin(now / 260)) * 2;
-    ctx.translate(0, -nudge);
-    // Va montado en una base de pizarra: se recorta igual sobre el suelo que sobre un cuadro.
-    this.#plate(width + 9, 41, 11, alpha(COLORS.abyss, 0.9), -3, -3);
-    this.#plate(width, 32, 8, COLORS.cream);
-    polygon(ctx, [0, 0, 30, 0, 26, 32, 8, 32, 0, 24], COLORS.cyan);
-    ctx.fillStyle = COLORS.abyss;
-    ctx.font = `700 16px ${FONT}`;
-    ctx.textAlign = "center";
-    ctx.fillText(key, 14.5, 17);
-    ctx.textAlign = "left";
-    ctx.font = `700 14px ${FONT}`;
-    ctx.fillText(label, 38, 17);
   }
 }

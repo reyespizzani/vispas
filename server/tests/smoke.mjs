@@ -197,6 +197,38 @@ try {
   assert.equal((await guestLogin()).status, 200);
   assert.deepEqual(await Promise.all(origins.map(allowed)), [true, true, false, false]);
 
+  // Chat: llega a todo el hub como texto plano, y a nadie más
+  await create("aparte");
+  const outsider = new Client("aparte", users[2].body.token);
+  await outsider.expect("WELCOME");
+  const markup = '<img src=x onerror="alert(1)"> & hola';
+  a.send({ type: "CHAT_MESSAGE", text: `  ${markup}\n\u202e ` });
+  for (const client of [a, b]) {
+    const said = await client.expect("CHAT_MESSAGE");
+    assert.deepEqual([said.user_id, said.text], [ana.user_id, markup]);
+  }
+  a.send({ type: "CHAT_MESSAGE", text: " \n\t " });
+  a.send({ type: "CHAT_MESSAGE", text: "x".repeat(241) });
+  assert.equal((await a.expect("ERROR")).code, "CHAT_TOO_LONG");
+  for (let i = 0; i < 6; i++) b.send({ type: "CHAT_MESSAGE", text: `mensaje ${i}` });
+  assert.equal((await b.expect("ERROR")).code, "CHAT_TOO_FAST");
+  await a.expect("CHAT_MESSAGE", (m) => m.text === "mensaje 4");
+  assert.ok(!a.log.some((m) => m.text === "mensaje 5"), "se saltó el límite del chat");
+  assert.ok(!outsider.log.some((m) => m.type === "CHAT_MESSAGE"), "el chat salió del hub");
+  outsider.ws.close();
+
+  // AFK: lo ve todo el hub, también quien entra después, y se quita al volver
+  b.send({ type: "AFK_STATE", is_afk: true });
+  const away = await a.expect("AFK_STATE");
+  assert.deepEqual([away.user_id, away.is_afk], [beto.user_id, true]);
+  const late = new Client("con clave", users[3].body.token, "1234");
+  const roster = (await late.expect("WELCOME")).players;
+  assert.deepEqual(roster.filter((p) => p.is_afk).map((p) => p.user_id), [beto.user_id]);
+  late.ws.close();
+  await a.expect("LEAVE", (m) => m.user_id === users[3].body.user_id);
+  b.send({ type: "AFK_STATE", is_afk: false });
+  assert.equal((await a.expect("AFK_STATE")).is_afk, false);
+
   // Bajan a la zona frontal rodeando el sillón y se acercan al asiento 0.
   const front = sofa.y + sofa.h + 30;
   const around = async (client, me, x) => {
@@ -246,7 +278,7 @@ try {
   await sleep(3600);
   assert.deepEqual((await api("GET", "/api/hubs?q=")).body.map((h) => h.name), ["lleno"]);
 
-  console.log("OK: cuentas, hubs, rechazos, movimiento, sillón, golpes, transmisión, token de LiveKit, reinicio, CORS, aforo y limpieza");
+  console.log("OK: cuentas, hubs, rechazos, movimiento, sillón, golpes, transmisión, chat, AFK, token de LiveKit, reinicio, CORS, aforo y limpieza");
 } finally {
   server.kill();
   plainServer.kill();

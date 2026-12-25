@@ -5,12 +5,26 @@
 import { api } from "./api.js";
 import { animate, el, fitCanvas } from "./dom.js";
 import { drawScreenContent } from "./draw/screen.js";
+import { load, save } from "./storage.js";
 
 const SCREEN = { width: 1280, height: 720, frameRate: 30 };
+/**
+ * El sonido de la pantalla, tal cual: sin los filtros pensados para voz y, donde el sistema
+ * sabe hacerlo, sin lo que suena en Vispas (si no, los demás se oirían a sí mismos).
+ */
+const SCREEN_AUDIO = {
+  echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2, restrictOwnAudio: true,
+};
 export const MAX_VOLUME = 1.5;
 
 // Preferencias que se conservan al cambiar de hub mientras la app siga abierta.
-const preferences = { micMuted: false, deafened: false, volumes: new Map() };
+const preferences = {
+  micMuted: false,
+  deafened: false,
+  volumes: new Map(), // Voz de cada jugador
+  streamVolumes: new Map(), // Sonido de la pantalla de cada jugador
+  shareAudio: load("share_audio") === true,
+};
 
 export class MediaSession {
   /**
@@ -31,8 +45,9 @@ export class MediaSession {
   #micPending = false;
   #micQueue = Promise.resolve();
   #screenTrack = null; // MediaStreamTrack que estoy compartiendo
+  #screenAudio = null; // …y la de su sonido, si el sistema la dio
   #preview = null; // <video> local con lo que comparto
-  #watched = null; // { userId, container, track }
+  #watched = null; // { userId, container, track, audio }
 
   /**
    * @param {object} options
@@ -90,7 +105,7 @@ export class MediaSession {
     const room = this.#room;
     this.#room = null;
     room?.disconnect();
-    for (const node of document.querySelectorAll("audio[data-voice]")) node.remove();
+    for (const node of document.querySelectorAll("audio[data-owner]")) node.remove();
   }
 
   #createRoom() {
@@ -106,6 +121,7 @@ export class MediaSession {
       .on(RoomEvent.TrackSubscribed, (track, publication, participant) =>
         this.#onSubscribed(track, publication, participant))
       .on(RoomEvent.TrackUnsubscribed, (track) => this.#onUnsubscribed(track))
+      .on(RoomEvent.TrackUnpublished, changed)
       .on(RoomEvent.ActiveSpeakersChanged, (speakers) =>
         this.#events.onSpeakers(new Set(speakers.map((speaker) => speaker.identity))))
       .on(RoomEvent.TrackMuted, changed)
@@ -146,25 +162,26 @@ export class MediaSession {
   }
 
   #onSubscribed(track, publication, participant) {
-    const { Track } = this.#lk;
-    if (track.kind === Track.Kind.Audio) {
-      const audio = track.attach();
-      audio.dataset.voice = participant.identity;
-      document.body.append(audio);
-      this.#applyVolume(participant.identity);
-    } else if (publication.source === Track.Source.ScreenShare) {
-      // Pudo cerrarse el visor mientras llegaba la suscripción.
-      if (this.#watched?.userId === participant.identity) this.#syncWatched();
-      else publication.setSubscribed(false);
-    }
+    if (publication.source === this.#lk.Track.Source.Microphone) this.#play(track, participant.identity);
+    // Pudo cerrarse el visor mientras llegaba la suscripción.
+    else if (this.#watched?.userId === participant.identity) this.#syncWatched();
+    else publication.setSubscribed(false);
   }
 
   #onUnsubscribed(track) {
     for (const node of track.detach()) node.remove();
-    if (this.#watched?.track === track) {
-      this.#watched.track = null;
-      this.#syncWatched();
-    }
+    const watched = this.#watched;
+    if (watched?.track !== track && watched?.audio !== track) return;
+    watched[watched.track === track ? "track" : "audio"] = null;
+    this.#syncWatched();
+  }
+
+  /** Reproduce una pista de sonido, voz o pantalla, con el volumen que le toque. */
+  #play(track, userId) {
+    const audio = track.attach();
+    audio.dataset.owner = userId;
+    document.body.append(audio);
+    this.#applyVolume(userId);
   }
 
   // --- Voz -----------------------------------------------------------------------------
@@ -239,9 +256,24 @@ export class MediaSession {
     this.#applyVolume(userId);
   }
 
+  /** Volumen del sonido que comparte con su pantalla, independiente del de su voz. */
+  streamVolumeOf(userId) {
+    return preferences.streamVolumes.get(userId) ?? 1;
+  }
+
+  setStreamVolume(userId, volume) {
+    preferences.streamVolumes.set(userId, Math.min(1, Math.max(0, volume)));
+    this.#applyVolume(userId);
+  }
+
+  /** Voz y pantalla por separado. Ensordecer calla las dos. */
   #applyVolume(userId) {
-    const volume = preferences.deafened ? 0 : this.volumeOf(userId);
-    this.#room?.remoteParticipants.get(userId)?.setVolume(volume);
+    const participant = this.#room?.remoteParticipants.get(userId);
+    if (!participant) return;
+    const { Microphone, ScreenShareAudio } = this.#lk.Track.Source;
+    const heard = (volume) => (preferences.deafened ? 0 : volume);
+    participant.setVolume(heard(this.volumeOf(userId)), Microphone);
+    participant.setVolume(heard(this.streamVolumeOf(userId)), ScreenShareAudio);
   }
 
   /** ¿Se puede oír a este jugador? `false` si no está en la voz o tiene el micro apagado. */
@@ -250,6 +282,27 @@ export class MediaSession {
   }
 
   // --- Compartir mi pantalla --------------------------------------------------------------
+
+  /** ¿Se pide también el sonido al compartir? Se recuerda entre sesiones. */
+  get shareAudio() {
+    return preferences.shareAudio;
+  }
+
+  /** Lo que comparto ahora trae sonido. Si no lo trae, solo se arregla volviendo a compartir. */
+  get hasSharedAudio() {
+    return this.#screenAudio !== null;
+  }
+
+  /** Antes de compartir decide si se pide el sonido; compartiendo, lo calla o lo devuelve. */
+  toggleShareAudio() {
+    preferences.shareAudio = !preferences.shareAudio;
+    save("share_audio", preferences.shareAudio);
+    const publication = this.#screenAudio
+      && this.#room?.localParticipant.getTrackPublication(this.#lk.Track.Source.ScreenShareAudio);
+    if (preferences.shareAudio) publication?.unmute();
+    else publication?.mute();
+    this.#events.onChange();
+  }
 
   /**
    * Abre el selector del sistema y publica lo elegido. Devuelve `false` si se cancela.
@@ -261,18 +314,15 @@ export class MediaSession {
       throw new Error("La voz y la pantalla todavía no están conectadas.");
     }
 
-    let stream;
-    try {
-      stream = await navigator.mediaDevices.getDisplayMedia({ video: SCREEN, audio: false });
-    } catch (error) {
-      if (error.name === "NotAllowedError" || error.name === "AbortError") return false;
-      throw new Error("No se pudo capturar la pantalla.", { cause: error });
-    }
+    const wantsAudio = preferences.shareAudio;
+    const stream = await capture(wantsAudio);
+    if (!stream) return false;
 
     const [track] = stream.getVideoTracks();
+    const [audio] = stream.getAudioTracks();
     const room = this.#room;
     if (this.#closed || !room) {
-      track.stop();
+      for (const each of stream.getTracks()) each.stop();
       return false;
     }
     this.#screenTrack = track;
@@ -284,14 +334,46 @@ export class MediaSession {
       const { Track } = this.#lk;
       await room.localParticipant.publishTrack(track, { source: Track.Source.ScreenShare });
     } catch (error) {
+      audio?.stop();
       this.#releaseScreen();
       throw new Error("No se pudo publicar la pantalla.", { cause: error });
     }
-    if (this.#screenTrack !== track) return false; // Se detuvo mientras se publicaba.
+    if (audio && this.#screenTrack === track) await this.#publishScreenAudio(audio);
+    if (this.#screenTrack !== track) { // Se detuvo mientras se publicaba.
+      audio?.stop();
+      return false;
+    }
+    if (wantsAudio && !this.#screenAudio) {
+      this.#events.onNotice("Se comparte solo la imagen: el sistema no entregó el audio.");
+    }
 
-    this.#preview = el("video", { srcObject: stream, muted: true, playsInline: true });
+    this.#preview = el("video", { srcObject: new MediaStream([track]), muted: true, playsInline: true });
     this.#preview.play().catch(() => {});
     return true;
+  }
+
+  /** El sonido va en su propia pista. Si falla, la pantalla se comparte igual, sin él. */
+  async #publishScreenAudio(audio) {
+    const { Track, AudioPresets } = this.#lk;
+    this.#screenAudio = audio;
+    audio.addEventListener("ended", () => {
+      if (this.#screenAudio !== audio) return;
+      this.#screenAudio = null; // LiveKit la retira por su cuenta.
+      this.#events.onChange();
+    });
+    try {
+      await this.#room.localParticipant.publishTrack(audio, {
+        source: Track.Source.ScreenShareAudio,
+        audioPreset: AudioPresets.musicHighQualityStereo,
+        forceStereo: audio.getSettings().channelCount !== 1,
+        dtx: false, // Corta los pasajes suaves de la música.
+        red: false,
+      });
+    } catch (error) {
+      console.warn("Audio de la pantalla:", error);
+      audio.stop();
+      if (this.#screenAudio === audio) this.#screenAudio = null;
+    }
   }
 
   stopShare() {
@@ -309,47 +391,89 @@ export class MediaSession {
     this.#screenTrack = null;
     if (this.#preview) this.#preview.srcObject = null;
     this.#preview = null;
-    this.#room?.localParticipant.unpublishTrack(track).catch(() => {});
-    track.stop();
+    const audio = this.#screenAudio;
+    this.#screenAudio = null;
+    for (const each of [track, audio]) {
+      if (!each) continue;
+      this.#room?.localParticipant.unpublishTrack(each).catch(() => {});
+      each.stop();
+    }
     return true;
   }
 
   // --- Ver la pantalla de otro ---------------------------------------------------------------
 
   /**
-   * Se suscribe a la pantalla de `userId` y la monta en `container`.
-   * Devuelve una función que cancela la suscripción y la desmonta.
+   * Se suscribe a la pantalla de `userId`, con su sonido si lo trae, y la monta en
+   * `container`. Devuelve una función que cancela la suscripción y la desmonta.
    */
   watch(userId, container) {
     if (this.status === "off") return attachPlaceholder(container);
-    const watched = { userId, container, track: null };
+    const watched = { userId, container, track: null, audio: null };
     this.#watched = watched;
     this.#syncWatched();
     return () => {
       if (this.#watched === watched) this.#watched = null;
       watched.track?.detach();
-      this.#screenOf(userId)?.setSubscribed(false);
+      for (const node of watched.audio?.detach() ?? []) node.remove();
+      for (const source of ["ScreenShare", "ScreenShareAudio"]) this.#publication(userId, source)?.setSubscribed(false);
       container.replaceChildren();
     };
   }
 
-  #screenOf(userId) {
-    const participant = this.#room?.remoteParticipants.get(userId);
-    return participant?.getTrackPublication(this.#lk.Track.Source.ScreenShare);
+  /** ¿Suena algo en la pantalla que comparte este jugador? */
+  hasStreamAudio(userId) {
+    return this.#publication(userId, "ScreenShareAudio")?.isMuted === false;
   }
 
-  /** Lleva el visor al estado actual: pide la pista, la monta o muestra la espera. */
+  #publication(userId, source) {
+    const participant = this.#room?.remoteParticipants.get(userId);
+    return participant?.getTrackPublication(this.#lk.Track.Source[source]);
+  }
+
+  /** Lleva el visor al estado actual: pide las pistas, las monta o muestra la espera. */
   #syncWatched() {
     const watched = this.#watched;
     if (!watched) return;
-    const publication = this.#screenOf(watched.userId);
-    if (publication && !publication.isSubscribed) publication.setSubscribed(true);
+    const publication = this.#publication(watched.userId, "ScreenShare");
+    const sound = this.#publication(watched.userId, "ScreenShareAudio");
+    for (const each of [publication, sound]) if (each && !each.isSubscribed) each.setSubscribed(true);
+    if (sound?.track && sound.track !== watched.audio) {
+      watched.audio = sound.track;
+      this.#play(sound.track, watched.userId);
+    }
     const track = publication?.track;
     if (track && track === watched.track) return;
     watched.track = track ?? null;
     watched.container.replaceChildren(
       track ? track.attach() : el("p", { className: "viewer-wait" }, "Esperando la imagen…"),
     );
+  }
+}
+
+/** La plataforma se negó a capturar con sonido: no se le vuelve a pedir. */
+let audioRefused = false;
+
+/**
+ * Pide al sistema qué compartir; `null` si se cancela. Con sonido, cada plataforma hace lo que
+ * puede: ofrecerlo, ignorarlo o negarse. En ese último caso se vuelve a pedir solo la imagen.
+ */
+async function capture(withAudio) {
+  const askAudio = withAudio && !audioRefused;
+  try {
+    return await navigator.mediaDevices.getDisplayMedia(
+      askAudio
+        ? { video: SCREEN, audio: SCREEN_AUDIO, systemAudio: "include", windowAudio: "window" }
+        : { video: SCREEN, audio: false },
+    );
+  } catch (error) {
+    if (error.name === "NotAllowedError" || error.name === "AbortError") return null;
+    if (askAudio) {
+      console.warn("Captura con audio:", error);
+      audioRefused = true;
+      return capture(false);
+    }
+    throw new Error("No se pudo capturar la pantalla.", { cause: error });
   }
 }
 
